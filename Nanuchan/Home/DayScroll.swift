@@ -54,15 +54,12 @@ struct DayScroll: View {
             for i in -1...1 { paper.draw(SkyPainting.image, in: CGRect(x: Double(i) * width - x, y: 0, width: width, height: SkyPainting.size.height)) }
             let present = (1 - model.position) * Self.length
             paper.fill(Path(CGRect(x: present, y: 0, width: Self.paper.width, height: Self.paper.height)), with: .color(day.daylight(at: 1).sky))
-            var seals = SampleDay.moments.compactMap { moment in day.position(ofHour: moment.hour).map { (who: moment.who, position: $0) } }
-            if model.noteWaiting.current { seals.append((who: [.partner], position: 1)) }
+            var seals = model.moments.compactMap { moment in day.position(of: moment.date).map { (who: moment.who, position: $0) } }
+            if model.noteWaiting.current { seals.append((who: .partner, position: 1)) }
             for seal in seals {
-                for (i, person) in seal.who.enumerated() {
-                    let x = (seal.position - model.position) * Self.length + (seal.who.count > 1 ? Double(i) * 6 - 3 : 0)
-                    let dot = Path(ellipseIn: CGRect(x: x - 2.5, y: 10, width: 5, height: 5))
-                    paper.stroke(dot, with: .color(Color(hex: "#1E1A18").opacity(0.6)), lineWidth: 1.5)
-                    paper.fill(dot, with: .color(person == .you ? .coral : .aqua))
-                }
+                let dot = Path(ellipseIn: CGRect(x: (seal.position - model.position) * Self.length - 2.5, y: 10, width: 5, height: 5))
+                paper.stroke(dot, with: .color(Color(hex: "#1E1A18").opacity(0.6)), lineWidth: 1.5)
+                paper.fill(dot, with: .color(seal.who == .you ? .coral : .aqua))
             }
 
             var marker = context

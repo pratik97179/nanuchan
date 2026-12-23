@@ -50,10 +50,13 @@ struct HomeView: View {
         .persistentSystemOverlays(.hidden)
         .sensoryFeedback(.impact(weight: .light), trigger: model.strokes)
         .sensoryFeedback(.impact(weight: .medium), trigger: model.knocks)
-        .onChange(of: phase) { if phase == .active { model.followClock() } }
+        .onChange(of: phase) { old, new in
+            if new == .background { model.leave() }
+            if old == .background { model.arrive() }
+        }
         .task {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(10))
                 model.followClock()
             }
         }

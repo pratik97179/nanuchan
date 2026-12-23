@@ -81,11 +81,10 @@ final class HomeModel {
     private(set) var position = 1.0
     private(set) var foodShown = Change(false)
     private(set) var yarnShown = Change(false)
-    private(set) var noteWaiting = Change(true)
+    private(set) var noteWaiting: Change<Bool>
     private(set) var caring: Change<Care?> = Change(nil)
     /// When a pail was last used, so it stays wet for a while.
     private(set) var bathed: Date?
-    private(set) var foodLeft = 1.0
     private(set) var hopped: Date?
     private(set) var tracesShown = false
     private(set) var flecks: [Fleck] = []
@@ -98,26 +97,65 @@ final class HomeModel {
     /// The note lies on the floor only in the present.
     var letterShown: Bool { noteWaiting.current && isNow }
 
-    /// The mood Miso goes back to when nothing is happening.
-    private var resting = Mood.hungry
-    /// Miso sleeps at night unless somebody woke it a little while ago.
-    private var isAsleep: Bool { day.daylight(at: 1).isBedtime && now() >= awakeUntil }
+    var foodLeft: Double { pet.foodLeft(at: now()) }
+    /// What can be looked back at: your own care, and your partner's sample day.
+    var moments: [Moment] { pet.events.filter { day.position(of: $0.date) != nil }.map(Moment.init) + SampleDay.moments(in: day) }
+
+    private var pet: Pet
+    private var feeling: Pet.Feeling {
+        let now = now(), bedtime = LastDay(now: now).daylight(at: 1).isBedtime, feeling = pet.feeling(at: now, bedtime: bedtime)
+        // Woken by hand: Miso stays up for a while even if nothing else happened.
+        guard feeling.mood == .sleeping, now < awakeUntil else { return feeling }
+        return pet.isHungry(at: now) ? Pet.Feeling(mood: .hungry, line: Mood.hungry.reason) : Pet.Feeling(mood: .calm, line: Mood.calm.reason)
+    }
     private var awakeUntil = Date.distantPast
-    private static let staysAwake = 600.0
+    /// Keeps the answer to what you just did on screen before Miso's own mood returns.
+    private var answeringUntil = Date.distantPast
     private enum Showing: Equatable { case now, moment(Moment), quiet }
     @ObservationIgnored private var showing = Showing.now
+    @ObservationIgnored private let store: PetStore
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let pause: (Double) async -> Void
 
     init(
+        store: PetStore = .onPhone,
         now: @escaping () -> Date = { .now },
         pause: @escaping (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     ) {
+        self.store = store
         self.now = now
         self.pause = pause
-        let asleep = LastDay(now: now()).daylight(at: 1).isBedtime
-        mood = Change(asleep ? .sleeping : .hungry)
-        caption = asleep ? Mood.sleeping.reason : "Miso *dragged* the bowl over to you."
+        let pet = store.load()
+        self.pet = pet
+        noteWaiting = Change(!pet.noteAnswered)
+        mood = Change(.calm)
+        caption = ""
+        arrive()
+    }
+
+    // MARK: Coming and going
+
+    /// You opened the app. Miso is as time has left it, and glad if you were gone for long.
+    func arrive() {
+        let welcome = pet.welcome(at: now())
+        pet.lastVisit = now()
+        store.save(pet)
+        guard caring.current == nil else { return }
+        position = 1
+        showing = .now
+        foodShown.set(false, at: now())
+        yarnShown.set(false, at: now())
+        if let welcome, feeling.mood != .sleeping { settle(.happy, welcome) } else { showPresent() }
+    }
+
+    func leave() {
+        pet.lastVisit = now()
+        store.save(pet)
+    }
+
+    private func remember(_ kind: PetEvent.Kind) {
+        pet.remember(kind, by: .you, at: now())
+        store.save(pet)
     }
 
     // MARK: Looking back
@@ -125,9 +163,7 @@ final class HomeModel {
     func look(at position: Double) {
         self.position = min(1, max(0, position))
         let day = day
-        let near = SampleDay.moments.first { moment in
-            day.position(ofHour: moment.hour).map { abs($0 - self.position) < 0.055 } ?? false
-        }
+        let near = nearest(to: self.position, within: 0.055)
         let next: Showing = isNow ? .now : near.map(Showing.moment) ?? .quiet
         guard next != showing else { return }
         showing = next
@@ -156,18 +192,25 @@ final class HomeModel {
     func release() {
         if position > 0.965 { return look(at: 1) }
         let day = day
-        if let close = SampleDay.moments.compactMap({ day.position(ofHour: $0.hour) }).first(where: { abs($0 - position) < 0.03 }) { look(at: close) }
+        if let close = nearest(to: position, within: 0.03).flatMap({ day.position(of: $0.date) }) { look(at: close) }
     }
 
-    /// Miso falls asleep and wakes with the real time of day.
+    private func nearest(to position: Double, within reach: Double) -> Moment? {
+        let day = day
+        return moments.compactMap { moment in day.position(of: moment.date).map { (moment, abs($0 - position)) } }
+            .filter { $0.1 < reach }.min { $0.1 < $1.1 }?.0
+    }
+
+    /// Hunger, sleep and restlessness come and go with real time.
     func followClock() {
-        guard isNow, caring.current == nil, (mood.current == .sleeping) != isAsleep else { return }
+        guard isNow, caring.current == nil, now() >= answeringUntil, mood.current != feeling.mood else { return }
         showPresent()
     }
 
     private func showPresent() {
-        show(isAsleep ? .sleeping : resting)
-        caption = mood.current == .hungry && noteWaiting.current ? "Miso *dragged* the bowl over to you." : mood.current.reason
+        let feeling = feeling
+        show(feeling.mood)
+        caption = feeling.line
     }
 
     // MARK: Touching Miso
@@ -176,6 +219,7 @@ final class HomeModel {
         guard caring.current == nil else { return }
         let woke = wake()
         strokes += 1
+        remember(.stroked)
         addHearts()
         settle(.happy, woke ? "Miso *wakes up* and leans into your hand." : "Miso *leans* into your hand.")
     }
@@ -183,7 +227,7 @@ final class HomeModel {
     func touch() {
         guard caring.current == nil else { return }
         if wake() {
-            show(resting)
+            show(feeling.mood)
             caption = "Miso blinks awake. *Oh,* it's you."
         } else {
             caption = "Miso *blinks* at you. Stroke to say hello."
@@ -193,14 +237,14 @@ final class HomeModel {
     /// Brings the room to the present with Miso awake. Returns whether Miso had been asleep.
     @discardableResult private func wake() -> Bool {
         let slept = mood.current == .sleeping
-        awakeUntil = now().addingTimeInterval(Self.staysAwake)
+        awakeUntil = now().addingTimeInterval(600)
         look(at: 1)
         return slept
     }
 
     func askWhy() {
         hopped = now()
-        caption = mood.current.reason
+        caption = isNow && mood.current == feeling.mood ? feeling.line : mood.current.reason
     }
 
     // MARK: Care
@@ -214,7 +258,7 @@ final class HomeModel {
 
     func putBack() {
         guard caring.current == nil else { return }
-        show(resting)
+        show(feeling.mood)
         caption = "Back where it lives."
     }
 
@@ -241,14 +285,15 @@ final class HomeModel {
     }
 
     private func feed() async {
+        let full = pet.isFull(at: now())
         for i in 0..<16 {
             add(.kibble(dark: .random()), at: CGPoint(x: .random(in: 309...329), y: 262), travel: CGVector(dx: .random(in: -5...5), dy: 62), turn: .random(in: 0...200), size: .random(in: 3...4), after: Double(i) * 0.028, for: 0.33)
         }
         await pause(0.42)
         foodShown.set(true, at: now())
-        foodLeft = max(0.35, foodLeft - 0.16)
+        remember(.fed)
         show(.hungry)
-        caption = "Miso inspects it first. *Standards.*"
+        caption = full ? "Miso is full, but takes *one* piece. To be polite." : "Miso inspects it first. *Standards.*"
         await pause(1.7)
         foodShown.set(false, at: now())
         settle(.happy, "*All gone.* The bowl is very clean.")
@@ -261,6 +306,7 @@ final class HomeModel {
             add(.bubble, at: CGPoint(x: .random(in: 350...500), y: .random(in: 215...325)), travel: CGVector(dx: .random(in: -20...20), dy: .random(in: -100 ... -40)), size: .random(in: 4...13), after: .random(in: 0...0.9), for: .random(in: 1.5...2.4))
         }
         bathed = now()
+        remember(.bathed)
         await pause(2.3)
         settle(.calm, "*Clean,* and pretending it was a choice.")
     }
@@ -272,6 +318,7 @@ final class HomeModel {
             add(.fur(pale: Int.random(in: 0..<10) < 3), at: CGPoint(x: .random(in: 440...464), y: .random(in: 200...270)), travel: CGVector(dx: .random(in: 20...60), dy: .random(in: 20...70)), turn: .random(in: 0...260), after: 0.3 + Double(i) * 0.11, for: 1.5)
         }
         await pause(2)
+        remember(.groomed)
         addHearts()
         settle(.happy, "*Soft* enough to show off.")
     }
@@ -283,6 +330,7 @@ final class HomeModel {
         await pause(YarnGame.rollIn)
         show(.mischievous)
         await pause(YarnGame.leapEnds - YarnGame.rollIn)
+        remember(.played)
         settle(.happy, "*Caught it.* Let it go. Caught it *again.*")
         await pause(YarnGame.ends - YarnGame.leapEnds)
         yarnShown.set(false, at: now())
@@ -307,7 +355,10 @@ final class HomeModel {
             return
         }
         noteWaiting.set(false, at: now())
+        pet.noteAnswered = true
+        store.save(pet)
         wake()
+        answeringUntil = now().addingTimeInterval(20)
         show(.mischievous)
         caption = "Miso *took* your note to your partner."
     }
@@ -325,7 +376,7 @@ final class HomeModel {
     private func show(_ next: Mood) { mood.set(next, at: now()) }
 
     private func settle(_ next: Mood, _ words: String) {
-        resting = next
+        answeringUntil = now().addingTimeInterval(20)
         showing = .now
         show(next)
         caption = words

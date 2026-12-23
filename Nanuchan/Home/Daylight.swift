@@ -44,10 +44,15 @@ nonisolated struct LastDay {
         return Double(parts.hour ?? 0) + Double(parts.minute ?? 0) / 60 + Double(parts.second ?? 0) / 3600
     }
 
-    /// Where the latest passing of an hour lies, or nil if it is older than the scroll.
-    func position(ofHour hour: Double) -> Double? {
-        let ago = (self.hour(of: now) - hour + 24).truncatingRemainder(dividingBy: 24)
-        return ago <= Self.hours ? 1 - ago / Self.hours : nil
+    /// Where a date lies on the scroll, or nil if it is not on it.
+    func position(of date: Date) -> Double? {
+        let position = 1 - now.timeIntervalSince(date) / (Self.hours * 3600)
+        return (0...1).contains(position) ? position : nil
+    }
+
+    /// The latest time the clock passed an hour.
+    func latest(hour: Double) -> Date {
+        now.addingTimeInterval(-(self.hour(of: now) - hour + 24).truncatingRemainder(dividingBy: 24) * 3600)
     }
 
     func label(at position: Double) -> (day: String, time: String) {

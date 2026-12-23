@@ -10,8 +10,10 @@ struct HomeTests {
 
     private func home(hour: Int) -> HomeModel {
         let date = time(hour)
-        return HomeModel(now: { date }, pause: { _ in })
+        return HomeModel(store: emptyStore(), now: { date }, pause: { _ in })
     }
+
+    private func emptyStore() -> PetStore { PetStore(file: URL.temporaryDirectory.appending(path: "\(UUID()).json")) }
 
     @Test func everyPictureAndMoodLoads() throws {
         _ = try Pictures()
@@ -27,18 +29,20 @@ struct HomeTests {
 
     @Test func scrollReachesBackTwentyTwoHours() throws {
         let day = LastDay(now: time(19))
-        #expect(day.position(ofHour: 19) == 1)
-        #expect(abs(try #require(day.position(ofHour: 23)) - (1 - 20.0 / 22)) < 0.001)
-        #expect(day.position(ofHour: 20) == nil)
+        #expect(day.position(of: time(19)) == 1)
+        #expect(abs(try #require(day.position(of: day.latest(hour: 23))) - (1 - 20.0 / 22)) < 0.001)
+        #expect(day.position(of: day.latest(hour: 20)) == nil)
         #expect(day.label(at: 1).day == "Now")
     }
 
-    @Test func lookingBackShowsTheMomentAndComesHome() throws {
-        let model = home(hour: 19)
-        let breakfast = try #require(model.day.position(ofHour: 7))
-        model.look(at: breakfast)
+    @Test func yourCareCanBeLookedBackAt() async throws {
+        var date = time(9)
+        let model = HomeModel(store: emptyStore(), now: { date }, pause: { _ in })
+        await model.use(.feed)
+        date = time(19)
+        model.look(at: try #require(model.day.position(of: time(9))))
         #expect(model.foodShown.current)
-        #expect(model.caption.contains("Breakfast"))
+        #expect(model.caption.unmarked == "You filled the bowl.")
         #expect(!model.letterShown)
         model.look(at: 0.97)
         model.release()
@@ -67,7 +71,7 @@ struct HomeTests {
 
     @Test func touchWakesMisoAndNightBringsSleepBack() {
         var date = time(23)
-        let model = HomeModel(now: { date }, pause: { _ in })
+        let model = HomeModel(store: emptyStore(), now: { date }, pause: { _ in })
         model.stroke()
         #expect(model.mood.current == .happy)
         model.followClock()
@@ -76,7 +80,8 @@ struct HomeTests {
         model.followClock()
         #expect(model.mood.current == .sleeping)
         model.touch()
-        #expect(model.mood.current == .happy)
+        // Awake again, and nobody has fed Miso yet.
+        #expect(model.mood.current == .hungry)
     }
 
     @Test func emptyReplyKeepsTheNote() {
