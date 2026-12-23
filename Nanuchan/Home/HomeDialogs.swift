@@ -1,0 +1,189 @@
+import SwiftUI
+
+/// The note from your partner. Turn it over to write back.
+struct NoteLeaf: View {
+    let stage: Stage
+    let send: (String) -> Void
+    @State private var turned = false
+    @State private var reply = ""
+    @FocusState private var writing: Bool
+
+    private static let ink = Color(hex: "#24303D")
+
+    var body: some View {
+        let s = stage.scale
+        ZStack {
+            face(front).modifier(Flip(angle: turned ? 180 : 0, showsFront: true))
+            face(back).modifier(Flip(angle: turned ? 180 : 0, showsFront: false))
+        }
+        .animation(.timingCurve(0.4, 0.1, 0.2, 1, duration: 0.6), value: turned)
+        .frame(width: 360 * s, height: 232 * s)
+        // The keyboard covers the lower half, so the page moves up while you write.
+        .offset(y: writing ? -66 * s : -6 * s)
+        .animation(.easeOut(duration: 0.25), value: writing)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private var front: some View {
+        VStack(alignment: .leading, spacing: 10 * stage.scale) {
+            Text(SampleDay.note).font(stage.font(23))
+            Text(SampleDay.noteDetail).font(stage.font(13)).foregroundStyle(Color(hex: "#5D605E"))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .overlay(alignment: .bottomTrailing) {
+            FoldButton(words: "Write back", mine: false, stage: stage) {
+                turned = true
+                writing = true
+            }
+            .padding(EdgeInsets(top: 0, leading: 0, bottom: -30 * stage.scale, trailing: -32 * stage.scale))
+        }
+    }
+
+    private var back: some View {
+        TextField("", text: $reply, prompt: Text("Write on the back").foregroundStyle(Color(hex: "#6C6A66")), axis: .vertical)
+            .font(stage.font(22))
+            .lineLimit(1...4)
+            .focused($writing)
+            .submitLabel(.done)
+            .accessibilityLabel("Your reply")
+            .onChange(of: reply) {
+                // Return puts the keyboard away instead of starting a new line.
+                if reply.contains("\n") { writing = false }
+                reply = String(reply.replacing("\n", with: "").prefix(120))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlay(alignment: .bottomTrailing) {
+                FoldButton(words: "Fold and send", mine: true, stage: stage) {
+                    writing = false
+                    send(reply)
+                }
+                .padding(EdgeInsets(top: 0, leading: 0, bottom: -30 * stage.scale, trailing: -32 * stage.scale))
+            }
+    }
+
+    private func face(_ content: some View) -> some View {
+        let s = stage.scale
+        return content
+            .foregroundStyle(Self.ink)
+            .padding(EdgeInsets(top: 30 * s, leading: 32 * s, bottom: 30 * s, trailing: 32 * s))
+            .background {
+                ZStack {
+                    Color(hex: "#F7F1E3")
+                    RadialGradient(colors: [Color(hex: "#FFFAF0"), Color(hex: "#FFFAF0").opacity(0)], center: UnitPoint(x: 0.2, y: 0.1), startRadius: 0, endRadius: 200 * s)
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0.496), .init(color: Color(hex: "#786042").opacity(0.16), location: 0.5), .init(color: .clear, location: 0.514),
+                    ], startPoint: .leading, endPoint: .trailing)
+                }
+                .shadow(color: Color(hex: "#060A12").opacity(0.5), radius: 15, y: 18)
+            }
+    }
+}
+
+/// Turns a page around its middle and shows only the side that faces you.
+private struct Flip: ViewModifier, Animatable {
+    nonisolated var angle: Double
+    let showsFront: Bool
+    nonisolated var animatableData: Double {
+        get { angle }
+        set { angle = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let visible = (angle < 90) == showsFront
+        content
+            .rotation3DEffect(.degrees(showsFront ? angle : angle - 180), axis: (0, 1, 0), perspective: 0.35)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
+    }
+}
+
+/// A folded corner of paper that acts as the button.
+private struct FoldButton: View {
+    let words: String
+    let mine: Bool
+    let stage: Stage
+    let action: () -> Void
+
+    var body: some View {
+        let s = stage.scale
+        Button(action: action) {
+            Text(words)
+                .font(stage.font(14))
+                .foregroundStyle(Color(hex: mine ? "#4A1D14" : "#14343A"))
+                .padding(.leading, 30 * s)
+                .padding(.trailing, 22 * s)
+                .frame(minHeight: 48 * s)
+                .background(
+                    LinearGradient(colors: mine ? [Color(hex: "#F6B3A3"), Color(hex: "#FBCFC3")] : [Color(hex: "#A9DDE2"), Color(hex: "#C9EEF0")], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: Fold(cut: 16 * s)
+                )
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private struct Fold: Shape {
+        let cut: Double
+        nonisolated func path(in rect: CGRect) -> Path {
+            Path { path in
+                path.addLines([CGPoint(x: cut, y: 0), CGPoint(x: rect.maxX, y: 0), CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: 0, y: rect.maxY)])
+                path.closeSubpath()
+            }
+        }
+    }
+}
+
+/// Your own light: its name, and how it moves.
+struct LightEditor: View {
+    @Binding var name: String
+    @Binding var motion: LightMotion
+    let stage: Stage
+    @FocusState private var naming: Bool
+
+    var body: some View {
+        let s = stage.scale
+        ZStack {
+            PersonLight(color: .coral, size: 44 * s, motion: motion)
+                .shadow(color: .coral.opacity(0.5), radius: 30 * s)
+                .placed(x: 400, y: 112, width: 44, height: 44, on: stage)
+            VStack(spacing: 4 * s) {
+                Text("Your name").font(stage.font(13)).foregroundStyle(Color(hex: "#F6E3DC"))
+                TextField("You", text: $name)
+                    .font(stage.font(25))
+                    .foregroundStyle(Color(hex: "#FAF6EC"))
+                    .multilineTextAlignment(.center)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .focused($naming)
+                    .onChange(of: name) { name = String(name.prefix(14)) }
+                    .padding(.bottom, 3 * s)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Color.coral.opacity(0.75)).frame(height: 2) }
+                    .frame(width: 230 * s)
+            }
+            .placed(x: 307, y: 200, width: 230, height: 70, on: stage)
+            HStack(spacing: 16 * s) {
+                ForEach(LightMotion.allCases) { option in
+                    Button { motion = option } label: {
+                        VStack(spacing: 9 * s) {
+                            PersonLight(color: .coral, size: 12 * s, motion: option)
+                            Text(option.rawValue.capitalized).font(stage.font(13)).foregroundStyle(motion == option ? Color.coral : .words)
+                        }
+                        .frame(width: 84 * s, height: 66 * s)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(motion == option ? 1 : 0.72)
+                    .accessibilityAddTraits(motion == option ? .isSelected : [])
+                }
+            }
+            .placed(x: 222, y: 300, width: 400, height: 66, on: stage)
+        }
+        // The keyboard covers the lower half, so the name moves up while you type.
+        .offset(y: naming ? -96 * s : 0)
+        .animation(.easeOut(duration: 0.25), value: naming)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+}

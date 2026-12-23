@@ -1,0 +1,344 @@
+import CoreGraphics
+import Foundation
+import Observation
+
+nonisolated enum Mood: String, CaseIterable, Sendable {
+    case calm, hungry, happy, curious, mischievous, sleeping
+
+    var word: String {
+        switch self {
+        case .calm: "Content"
+        case .hungry: "Peckish"
+        case .happy: "Delighted"
+        case .curious: "Curious"
+        case .mischievous: "Up to something"
+        case .sleeping: "Asleep"
+        }
+    }
+
+    var reason: String {
+        switch self {
+        case .calm: "Nothing to report. Miso is *enjoying* the room."
+        case .hungry: "Miso keeps looking at the *food jar.*"
+        case .happy: "*You two* are the reason."
+        case .curious: "Something *moved.* Miso would like it to move *again.*"
+        case .mischievous: "Miso *knows* where the button went."
+        case .sleeping: "*Deep breaths.* One paw is still busy in a dream."
+        }
+    }
+}
+
+nonisolated enum Care: String, CaseIterable, Identifiable, Sendable {
+    case feed, bathe, groom, play
+    var id: Self { self }
+    var word: String { rawValue.capitalized }
+}
+
+nonisolated enum Place: String, CaseIterable, Identifiable, Sendable {
+    case home, path, memories
+    var id: Self { self }
+    var word: String { rawValue.capitalized }
+}
+
+/// A value that changed at a known moment, so the drawing can move from the old one to the new one.
+nonisolated struct Change<Value: Equatable & Sendable>: Equatable, Sendable {
+    private(set) var previous: Value
+    private(set) var current: Value
+    private(set) var date: Date
+
+    init(_ value: Value) {
+        previous = value
+        current = value
+        date = .distantPast
+    }
+
+    mutating func set(_ value: Value, at date: Date) {
+        guard value != current else { return }
+        previous = current
+        current = value
+        self.date = date
+    }
+}
+
+/// A small thing that flies and is gone: kibble, a bubble, a tuft of fur, a heart.
+nonisolated struct Fleck: Sendable {
+    enum Kind: Sendable { case kibble(dark: Bool), bubble, fur(pale: Bool), heart(Person) }
+    let kind: Kind
+    let origin: CGPoint
+    let travel: CGVector
+    var turn = 0.0
+    var size = 1.0
+    let start: Date
+    let duration: Double
+}
+
+/// What is happening in the garden house, and how Miso answers.
+@Observable
+final class HomeModel {
+    private(set) var mood: Change<Mood>
+    private(set) var caption: String
+    /// Where the scroll stands: 1 is now, 0 is 22 hours ago.
+    private(set) var position = 1.0
+    private(set) var foodShown = Change(false)
+    private(set) var yarnShown = Change(false)
+    private(set) var noteWaiting = Change(true)
+    private(set) var caring: Change<Care?> = Change(nil)
+    /// When a pail was last used, so it stays wet for a while.
+    private(set) var bathed: Date?
+    private(set) var foodLeft = 1.0
+    private(set) var hopped: Date?
+    private(set) var tracesShown = false
+    private(set) var flecks: [Fleck] = []
+    /// Counts for touch feedback.
+    private(set) var strokes = 0
+    private(set) var knocks = 0
+
+    var isNow: Bool { position > 0.985 }
+    var day: LastDay { LastDay(now: now()) }
+    /// The note lies on the floor only in the present.
+    var letterShown: Bool { noteWaiting.current && isNow }
+
+    /// The mood Miso goes back to when nothing is happening.
+    private var resting = Mood.hungry
+    /// Miso sleeps at night unless somebody woke it a little while ago.
+    private var isAsleep: Bool { day.daylight(at: 1).isBedtime && now() >= awakeUntil }
+    private var awakeUntil = Date.distantPast
+    private static let staysAwake = 600.0
+    private enum Showing: Equatable { case now, moment(Moment), quiet }
+    @ObservationIgnored private var showing = Showing.now
+    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let pause: (Double) async -> Void
+
+    init(
+        now: @escaping () -> Date = { .now },
+        pause: @escaping (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    ) {
+        self.now = now
+        self.pause = pause
+        let asleep = LastDay(now: now()).daylight(at: 1).isBedtime
+        mood = Change(asleep ? .sleeping : .hungry)
+        caption = asleep ? Mood.sleeping.reason : "Miso *dragged* the bowl over to you."
+    }
+
+    // MARK: Looking back
+
+    func look(at position: Double) {
+        self.position = min(1, max(0, position))
+        let day = day
+        let near = SampleDay.moments.first { moment in
+            day.position(ofHour: moment.hour).map { abs($0 - self.position) < 0.055 } ?? false
+        }
+        let next: Showing = isNow ? .now : near.map(Showing.moment) ?? .quiet
+        guard next != showing else { return }
+        showing = next
+        tracesShown = false
+        switch next {
+        case .now:
+            showPresent()
+        case .moment(let moment):
+            show(moment.mood)
+            caption = moment.line
+        case .quiet:
+            let slept = day.daylight(at: self.position).isBedtime
+            show(slept ? .sleeping : .calm)
+            caption = slept ? "Miso slept." : "A quiet stretch."
+        }
+        if case .moment(let moment) = next {
+            foodShown.set(moment.food, at: now())
+            yarnShown.set(moment.yarn, at: now())
+        } else {
+            foodShown.set(false, at: now())
+            yarnShown.set(false, at: now())
+        }
+    }
+
+    /// Lets go of the scroll: it settles on the present or on a moment close by.
+    func release() {
+        if position > 0.965 { return look(at: 1) }
+        let day = day
+        if let close = SampleDay.moments.compactMap({ day.position(ofHour: $0.hour) }).first(where: { abs($0 - position) < 0.03 }) { look(at: close) }
+    }
+
+    /// Miso falls asleep and wakes with the real time of day.
+    func followClock() {
+        guard isNow, caring.current == nil, (mood.current == .sleeping) != isAsleep else { return }
+        showPresent()
+    }
+
+    private func showPresent() {
+        show(isAsleep ? .sleeping : resting)
+        caption = mood.current == .hungry && noteWaiting.current ? "Miso *dragged* the bowl over to you." : mood.current.reason
+    }
+
+    // MARK: Touching Miso
+
+    func stroke() {
+        guard caring.current == nil else { return }
+        let woke = wake()
+        strokes += 1
+        addHearts()
+        settle(.happy, woke ? "Miso *wakes up* and leans into your hand." : "Miso *leans* into your hand.")
+    }
+
+    func touch() {
+        guard caring.current == nil else { return }
+        if wake() {
+            show(resting)
+            caption = "Miso blinks awake. *Oh,* it's you."
+        } else {
+            caption = "Miso *blinks* at you. Stroke to say hello."
+        }
+    }
+
+    /// Brings the room to the present with Miso awake. Returns whether Miso had been asleep.
+    @discardableResult private func wake() -> Bool {
+        let slept = mood.current == .sleeping
+        awakeUntil = now().addingTimeInterval(Self.staysAwake)
+        look(at: 1)
+        return slept
+    }
+
+    func askWhy() {
+        hopped = now()
+        caption = mood.current.reason
+    }
+
+    // MARK: Care
+
+    func pickUp() {
+        guard caring.current == nil else { return }
+        wake()
+        show(.curious)
+        caption = "*Drop it* on Miso."
+    }
+
+    func putBack() {
+        guard caring.current == nil else { return }
+        show(resting)
+        caption = "Back where it lives."
+    }
+
+    func use(_ care: Care) async {
+        guard caring.current == nil else { return }
+        tracesShown = false
+        let slept = wake()
+        caring.set(care, at: now())
+        knocks += 1
+        if slept {
+            show(.curious)
+            caption = "*One* eye opens. Then the *other.*"
+            await pause(1.1)
+            caring.set(nil, at: now())
+            caring.set(care, at: now())
+        }
+        switch care {
+        case .feed: await feed()
+        case .bathe: await bathe()
+        case .groom: await groom()
+        case .play: await play()
+        }
+        caring.set(nil, at: now())
+    }
+
+    private func feed() async {
+        for i in 0..<16 {
+            add(.kibble(dark: .random()), at: CGPoint(x: .random(in: 309...329), y: 262), travel: CGVector(dx: .random(in: -5...5), dy: 62), turn: .random(in: 0...200), size: .random(in: 3...4), after: Double(i) * 0.028, for: 0.33)
+        }
+        await pause(0.42)
+        foodShown.set(true, at: now())
+        foodLeft = max(0.35, foodLeft - 0.16)
+        show(.hungry)
+        caption = "Miso inspects it first. *Standards.*"
+        await pause(1.7)
+        foodShown.set(false, at: now())
+        settle(.happy, "*All gone.* The bowl is very clean.")
+    }
+
+    private func bathe() async {
+        show(.curious)
+        caption = "*Warm* water. Miso allows it."
+        for _ in 0..<34 {
+            add(.bubble, at: CGPoint(x: .random(in: 350...500), y: .random(in: 215...325)), travel: CGVector(dx: .random(in: -20...20), dy: .random(in: -100 ... -40)), size: .random(in: 4...13), after: .random(in: 0...0.9), for: .random(in: 1.5...2.4))
+        }
+        bathed = now()
+        await pause(2.3)
+        settle(.calm, "*Clean,* and pretending it was a choice.")
+    }
+
+    private func groom() async {
+        show(.happy)
+        caption = "The *purring* starts at the second stroke."
+        for i in 0..<14 {
+            add(.fur(pale: Int.random(in: 0..<10) < 3), at: CGPoint(x: .random(in: 440...464), y: .random(in: 200...270)), travel: CGVector(dx: .random(in: 20...60), dy: .random(in: 20...70)), turn: .random(in: 0...260), after: 0.3 + Double(i) * 0.11, for: 1.5)
+        }
+        await pause(2)
+        addHearts()
+        settle(.happy, "*Soft* enough to show off.")
+    }
+
+    private func play() async {
+        show(.curious)
+        caption = "Eyes on the *yarn.*"
+        yarnShown.set(true, at: now())
+        await pause(YarnGame.rollIn)
+        show(.mischievous)
+        await pause(YarnGame.leapEnds - YarnGame.rollIn)
+        settle(.happy, "*Caught it.* Let it go. Caught it *again.*")
+        await pause(YarnGame.ends - YarnGame.leapEnds)
+        yarnShown.set(false, at: now())
+    }
+
+    // MARK: Your partner
+
+    func toggleTraces() {
+        if tracesShown {
+            tracesShown = false
+            caption = "Your partner is here."
+        } else {
+            look(at: 1)
+            tracesShown = true
+            caption = "What your partner touched today."
+        }
+    }
+
+    func reply(_ words: String) {
+        guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            caption = "Nothing written yet. The note stays here."
+            return
+        }
+        noteWaiting.set(false, at: now())
+        wake()
+        show(.mischievous)
+        caption = "Miso *took* your note to your partner."
+    }
+
+    func open(_ place: Place) {
+        switch place {
+        case .home: look(at: 1)
+        case .path: caption = "Walks will start here."
+        case .memories: caption = "Your memories will hang here."
+        }
+    }
+
+    // MARK: Helpers
+
+    private func show(_ next: Mood) { mood.set(next, at: now()) }
+
+    private func settle(_ next: Mood, _ words: String) {
+        resting = next
+        showing = .now
+        show(next)
+        caption = words
+    }
+
+    private func add(_ kind: Fleck.Kind, at origin: CGPoint, travel: CGVector, turn: Double = 0, size: Double = 1, after delay: Double = 0, for duration: Double) {
+        let now = now()
+        flecks.removeAll { now.timeIntervalSince($0.start) > $0.duration }
+        flecks.append(Fleck(kind: kind, origin: origin, travel: travel, turn: turn, size: size, start: now.addingTimeInterval(delay), duration: duration))
+    }
+
+    private func addHearts() {
+        add(.heart(.you), at: CGPoint(x: 400, y: 168), travel: CGVector(dx: -12, dy: -62), for: 1.5)
+        add(.heart(.partner), at: CGPoint(x: 444, y: 168), travel: CGVector(dx: 12, dy: -62), after: 0.14, for: 1.5)
+    }
+}

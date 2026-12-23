@@ -1,0 +1,220 @@
+import SwiftUI
+
+struct HomeView: View {
+    static let space = "house"
+
+    private enum Dialog { case light, note }
+
+    @State private var model = HomeModel()
+    @State private var art = Result { (pictures: try Pictures(), miso: try Figure.load("Miso")) }
+    @State private var finger = CGPoint(x: 424, y: 190)
+    @State private var touching = Change(false)
+    @State private var strokeLength = 0.0
+    @State private var lastTouch: CGPoint?
+    @State private var held: HeldTool?
+    @State private var dialog: Dialog?
+    @AppStorage("myName") private var name = "You"
+    @AppStorage("myLight") private var motion = LightMotion.steady
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var phase
+
+    private static let misoArea = CGRect(x: 343, y: 122, width: 160, height: 172)
+
+    var body: some View {
+        switch art {
+        case .success(let art): house(art.pictures, art.miso)
+        case .failure(let error): Text("The house could not be opened. \(String(describing: error))").padding()
+        }
+    }
+
+    private func house(_ pictures: Pictures, _ miso: [String: Figure]) -> some View {
+        GeometryReader { proxy in
+            let stage = Stage(filling: proxy.size)
+            ZStack {
+                world(pictures, miso, on: stage)
+                    .blur(radius: dialog == nil ? 0 : 5, opaque: true)
+                    .colorMultiply(Color(white: dialog == nil ? 1 : 0.62))
+                    .scaleEffect(dialog == nil ? 1 : 1.045, anchor: UnitPoint(x: 0.5, y: 0.6))
+                widgets(pictures, miso, on: stage)
+                    .opacity(dialog == nil ? 1 : 0)
+                    .allowsHitTesting(dialog == nil)
+                    .accessibilityHidden(dialog != nil)
+                heldTool(pictures, on: stage)
+                dialogs(on: stage)
+            }
+            .animation(still ? nil : .timingCurve(0.25, 0.9, 0.3, 1, duration: 0.48), value: dialog)
+            .coordinateSpace(.named(Self.space))
+        }
+        .ignoresSafeArea()
+        .background(Color(hex: "#26323C"))
+        .persistentSystemOverlays(.hidden)
+        .sensoryFeedback(.impact(weight: .light), trigger: model.strokes)
+        .sensoryFeedback(.impact(weight: .medium), trigger: model.knocks)
+        .onChange(of: phase) { if phase == .active { model.followClock() } }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                model.followClock()
+            }
+        }
+    }
+
+    // MARK: The centre
+
+    private func world(_ pictures: Pictures, _ miso: [String: Figure], on stage: Stage) -> some View {
+        TimelineView(.animation) { timeline in
+            let scene = GardenScene(pictures: pictures, miso: miso, model: model, date: timeline.date, finger: finger, touching: touching, still: still)
+            Canvas(opaque: true) { context, _ in
+                context.translateBy(x: stage.origin.x, y: stage.origin.y)
+                context.scaleBy(x: stage.scale, y: stage.scale)
+                scene.draw(in: context)
+            }
+        }
+        .contentShape(.rect)
+        .gesture(stroking(on: stage))
+        .accessibilityElement()
+        .accessibilityLabel("Miso")
+        .accessibilityValue(model.mood.current.word)
+        .accessibilityHint("Strokes Miso")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.stroke() }
+    }
+
+    private func stroking(on stage: Stage) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { touch in
+                finger = stage.toDesign(touch.location)
+                touching.set(true, at: .now)
+                guard Self.misoArea.contains(stage.toDesign(touch.startLocation)) else { return }
+                if let lastTouch { strokeLength += hypot(finger.x - lastTouch.x, finger.y - lastTouch.y) }
+                lastTouch = finger
+                if strokeLength > 130 {
+                    strokeLength = -260
+                    model.stroke()
+                }
+            }
+            .onEnded { _ in
+                if lastTouch != nil, abs(strokeLength) <= 10 { model.touch() }
+                lastTouch = nil
+                strokeLength = 0
+                touching.set(false, at: .now)
+            }
+    }
+
+    // MARK: The edges
+
+    private func widgets(_ pictures: Pictures, _ miso: [String: Figure], on stage: Stage) -> some View {
+        let s = stage.scale
+        return ZStack {
+            Button { dialog = .light } label: {
+                HStack(spacing: 8 * s) {
+                    PersonLight(color: .coral, size: 11 * s, motion: motion)
+                    word(name.isEmpty ? "You" : name, on: stage)
+                }
+                .padding(.horizontal, 8 * s)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .accessibilityLabel("\(name). Change your light and name.")
+            .placed(x: 54, y: 12, width: 160, height: 44, on: stage)
+
+            Button { model.toggleTraces() } label: {
+                HStack(spacing: 8 * s) {
+                    word("Here now", color: model.tracesShown ? .aqua : .words, on: stage)
+                    PersonLight(color: .aqua, size: 11 * s)
+                }
+                .padding(.horizontal, 8 * s)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                .contentShape(.rect)
+            }
+            .accessibilityLabel("Your partner is here. Show what they left today.")
+            .accessibilityAddTraits(model.tracesShown ? .isSelected : [])
+            .placed(x: 690, y: 6, width: 100, height: 44, on: stage)
+
+            if model.noteWaiting.current {
+                Button { dialog = .note } label: {
+                    HStack(spacing: 5 * s) {
+                        word("Left a note", on: stage)
+                        pictures[.note].resizable().frame(width: 22.4 * s, height: 16.3 * s).rotationEffect(.degrees(5))
+                    }
+                    .padding(.trailing, 4 * s)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .contentShape(.rect)
+                }
+                .accessibilityLabel("Open the note from your partner")
+                .placed(x: 680, y: 50, width: 110, height: 32, on: stage)
+            }
+
+            DayScroll(model: model, stage: stage)
+            MoodSlot(model: model, miso: miso, stage: stage, still: still)
+            CareHanging(model: model, pictures: pictures, stage: stage, held: $held)
+            PlaceDoors(model: model, pictures: pictures, stage: stage)
+            if model.tracesShown { traces(on: stage).transition(.opacity) }
+
+            MoodText(words: model.caption, mood: model.mood.current, size: stage.letterSize(18.5), purring: touching.current && model.mood.current == .happy)
+                .foregroundStyle(Color.words)
+                .wordShade()
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .placed(x: 226, y: 306, width: 392, height: 66, on: stage)
+                .allowsHitTesting(false)
+                .onChange(of: model.caption) { AccessibilityNotification.Announcement(model.caption.unmarked).post() }
+        }
+        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.38), value: model.tracesShown)
+    }
+
+    private func word(_ words: String, color: Color = .words, on stage: Stage) -> some View {
+        Text(words).font(stage.font(13)).foregroundStyle(color).wordShade().fixedSize()
+    }
+
+    private func traces(on stage: Stage) -> some View {
+        ForEach(SampleDay.traces, id: \.words) { trace in
+            VStack(spacing: 4 * stage.scale) {
+                Ellipse().stroke(Color.aqua, lineWidth: 1).frame(width: 22 * stage.scale, height: 7 * stage.scale).shadow(color: .aqua.opacity(0.7), radius: 6)
+                Text(trace.words).font(stage.font(12.5)).foregroundStyle(Color(hex: "#E9FCFF")).wordShade().fixedSize()
+            }
+            .placed(x: trace.x - 100, y: trace.y, width: 200, height: 30, on: stage)
+        }
+        .allowsHitTesting(false)
+    }
+
+    // MARK: In front
+
+    @ViewBuilder private func heldTool(_ pictures: Pictures, on stage: Stage) -> some View {
+        if let held, let size = CareHanging.sizes[held.care], let object = CareHanging.objects[held.care] {
+            let width = size.width * 0.55 * stage.scale, height = size.height * 0.55 * stage.scale
+            Group {
+                if held.care == .feed { FoodJar(pictures: pictures, left: model.foodLeft) } else { pictures[object].resizable() }
+            }
+            .frame(width: width, height: height)
+            .shadow(color: Color(hex: "#080C14").opacity(0.45), radius: 4, y: 8)
+            .scaleEffect(held.isNearMiso ? 1.15 : 1)
+            .rotationEffect(.degrees(held.isNearMiso ? -8 : 0))
+            .animation(.easeOut(duration: 0.2), value: held.isNearMiso)
+            // Held a little above the finger, so it stays in sight.
+            .position(stage.toScreen(CGPoint(x: held.point.x, y: held.point.y - size.height * 0.2)))
+            .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder private func dialogs(on stage: Stage) -> some View {
+        if dialog != nil {
+            Color.clear.contentShape(.rect).onTapGesture { dialog = nil }
+                .accessibilityLabel("Close").accessibilityAddTraits(.isButton)
+        }
+        if dialog == .light {
+            LightEditor(name: $name, motion: $motion, stage: stage)
+                .transition(.opacity)
+                .accessibilityAction(.escape) { dialog = nil }
+        }
+        if dialog == .note {
+            NoteLeaf(stage: stage) { words in
+                dialog = nil
+                model.reply(words)
+            }
+            .transition(.scale(scale: 0.08).combined(with: .offset(x: 313 * stage.scale, y: -129 * stage.scale)).combined(with: .opacity))
+            .accessibilityAction(.escape) { dialog = nil }
+        }
+    }
+}
