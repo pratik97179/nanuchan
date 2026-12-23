@@ -14,12 +14,13 @@ nonisolated struct Moment: Equatable, Sendable {
 
 extension Moment {
     init(_ event: PetEvent) {
+        let who = event.who == .you ? "You" : "Your partner"
         let (mood, line): (Mood, String) = switch event.kind {
-        case .fed: (.hungry, "You *filled* the bowl.")
-        case .bathed: (.curious, "You gave Miso a *warm* bath.")
-        case .groomed: (.happy, "You *combed* Miso until it shone.")
-        case .played: (.curious, "You and Miso chased the *yarn.*")
-        case .stroked: (.happy, "You *stroked* Miso.")
+        case .fed: (.hungry, "\(who) *filled* the bowl.")
+        case .bathed: (.curious, "\(who) gave Miso a *warm* bath.")
+        case .groomed: (.happy, "\(who) *combed* Miso until it shone.")
+        case .played: (.curious, "\(who) and Miso chased the *yarn.*")
+        case .stroked: (.happy, "\(who) *stroked* Miso.")
         }
         self.init(date: event.date, who: event.who, mood: mood, line: line, food: event.kind == .fed, yarn: event.kind == .played)
     }

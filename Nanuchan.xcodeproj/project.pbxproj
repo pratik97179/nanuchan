@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A10000000000000000000053 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000051 /* FirebaseAuth */; };
+		A10000000000000000000054 /* FirebaseDatabase in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000052 /* FirebaseDatabase */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		A10000000000000000000020 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -35,6 +40,18 @@
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		A10000000000000000000055 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000053 /* FirebaseAuth in Frameworks */,
+				A10000000000000000000054 /* FirebaseDatabase in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
 		A10000000000000000000002 = {
 			isa = PBXGroup;
@@ -63,6 +80,7 @@
 			buildConfigurationList = A10000000000000000000031 /* Build configuration list for PBXNativeTarget "Nanuchan" */;
 			buildPhases = (
 				A10000000000000000000012 /* Sources */,
+				A10000000000000000000055 /* Frameworks */,
 				A10000000000000000000013 /* Resources */,
 			);
 			buildRules = (
@@ -73,6 +91,10 @@
 				A10000000000000000000006 /* Nanuchan */,
 			);
 			name = Nanuchan;
+			packageProductDependencies = (
+				A10000000000000000000051 /* FirebaseAuth */,
+				A10000000000000000000052 /* FirebaseDatabase */,
+			);
 			productName = Nanuchan;
 			productReference = A10000000000000000000003 /* Nanuchan.app */;
 			productType = "com.apple.product-type.application";
@@ -118,6 +140,9 @@
 				Base,
 			);
 			mainGroup = A10000000000000000000002;
+			packageReferences = (
+				A10000000000000000000050 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000008 /* Products */;
 			projectDirPath = "";
@@ -289,6 +314,30 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A10000000000000000000050 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 13.3.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A10000000000000000000051 /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000050 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
+		};
+		A10000000000000000000052 /* FirebaseDatabase */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000050 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseDatabase;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A10000000000000000000001 /* Project object */;
 }

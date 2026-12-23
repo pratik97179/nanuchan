@@ -98,8 +98,14 @@ final class HomeModel {
     var letterShown: Bool { noteWaiting.current && isNow }
 
     var foodLeft: Double { pet.foodLeft(at: now()) }
-    /// What can be looked back at: your own care, and your partner's sample day.
-    var moments: [Moment] { pet.events.filter { day.position(of: $0.date) != nil }.map(Moment.init) + SampleDay.moments(in: day) }
+    /// Whether Miso is shared with a real partner. Until then a sample day stands in for theirs.
+    var isShared = false
+    /// What can be looked back at.
+    var moments: [Moment] {
+        pet.events.filter { day.position(of: $0.date) != nil }.map(Moment.init) + (isShared ? [] : SampleDay.moments(in: day))
+    }
+    /// Your care that still has to reach the shared history.
+    var undelivered: [PetEvent] { pet.undelivered }
 
     private var pet: Pet
     private var feeling: Pet.Feeling {
@@ -156,6 +162,13 @@ final class HomeModel {
     private func remember(_ kind: PetEvent.Kind) {
         pet.remember(kind, by: .you, at: now())
         store.save(pet)
+    }
+
+    /// Care from the shared history arrived. Miso answers to it at the next quiet moment.
+    func receive(_ events: [PetEvent]) {
+        pet.receive(events)
+        store.save(pet)
+        followClock()
     }
 
     // MARK: Looking back

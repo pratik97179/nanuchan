@@ -4,8 +4,10 @@ struct HomeView: View {
     static let space = "house"
 
     private enum Dialog { case light, note }
+    private struct SendTrigger: Equatable { let open: Bool, waiting: [PetEvent] }
 
     @State private var model = HomeModel()
+    @State private var shared = SharedHome()
     @State private var art = Result { (pictures: try Pictures(), miso: try Figure.load("Miso")) }
     @State private var finger = CGPoint(x: 424, y: 190)
     @State private var touching = Change(false)
@@ -53,6 +55,13 @@ struct HomeView: View {
         .onChange(of: phase) { old, new in
             if new == .background { model.leave() }
             if old == .background { model.arrive() }
+        }
+        .task {
+            shared.start { model.receive($0) }
+        }
+        .onChange(of: shared.isOpen, initial: true) { model.isShared = shared.isOpen }
+        .onChange(of: SendTrigger(open: shared.isOpen, waiting: model.undelivered)) { _, new in
+            if new.open { shared.send(new.waiting) }
         }
         .task {
             while !Task.isCancelled {

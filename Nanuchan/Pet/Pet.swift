@@ -3,15 +3,33 @@ import Foundation
 /// Something a person did with Miso. Never edited afterwards.
 nonisolated struct PetEvent: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable { case fed, bathed, groomed, played, stroked }
+    /// The same on both phones, so an event that arrives twice counts once.
+    let id: UUID
     let kind: Kind
     let who: Person
     let date: Date
+
+    init(id: UUID = UUID(), kind: Kind, who: Person, date: Date) {
+        (self.id, self.kind, self.who, self.date) = (id, kind, who, date)
+    }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        // Events saved before two people could share Miso have no id yet.
+        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try values.decode(Kind.self, forKey: .kind)
+        who = try values.decode(Person.self, forKey: .who)
+        date = try values.decode(Date.self, forKey: .date)
+    }
 }
 
 /// Everything that is remembered about Miso. Needs, moods and character are all worked out from the events,
 /// so they cannot disagree with the history.
 nonisolated struct Pet: Codable, Equatable, Sendable {
+    /// Oldest first.
     private(set) var events: [PetEvent] = []
+    /// Your events that have reached the shared history. Nil in files saved before sharing existed.
+    private var delivered: Set<UUID>?
     var lastVisit: Date?
     var noteAnswered = false
 
@@ -35,8 +53,23 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
 
     /// Adds an event. Stroking again and again within ten minutes counts once.
     mutating func remember(_ kind: PetEvent.Kind, by who: Person, at date: Date) {
-        if kind == .stroked, let last = last(.stroked), last.who == who, date.timeIntervalSince(last.date) < 600 { return }
+        if kind == .stroked, let last = events.last(where: { $0.kind == .stroked && $0.who == who }), date.timeIntervalSince(last.date) < 600 { return }
         events.append(PetEvent(kind: kind, who: who, date: date))
+        events.sort { $0.date < $1.date }
+    }
+
+    // MARK: Sharing
+
+    /// Your care that the other phone cannot know about yet.
+    var undelivered: [PetEvent] { events.filter { $0.who == .you && !(delivered?.contains($0.id) ?? false) } }
+
+    /// Takes in events from the shared history, in any order and any number of times.
+    mutating func receive(_ shared: [PetEvent]) {
+        var known = Set(events.map(\.id))
+        events += shared.filter { known.insert($0.id).inserted }
+        // By id when two dates are equal, so both phones agree on the order.
+        events.sort { ($0.date, $0.id.uuidString) < ($1.date, $1.id.uuidString) }
+        delivered = (delivered ?? []).union(shared.lazy.filter { $0.who == .you }.map(\.id))
     }
 
     func last(_ kind: PetEvent.Kind) -> PetEvent? { events.last { $0.kind == kind } }

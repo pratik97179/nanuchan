@@ -5,3 +5,6 @@ build/
 *.xcresult
 # Personal signing team, see Config/App.xcconfig
 Config/Local.xcconfig
+# Your own Firebase project, see firebase/
+GoogleService-Info.plist
+*-debug.log
