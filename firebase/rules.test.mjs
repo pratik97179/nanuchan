@@ -147,3 +147,31 @@ test("invites cannot be aimed at someone else's home or backdated", async () => 
   await refused(put("ann", "invites/bad", { couple, created: now }));
   await refused(put("ann", `invites/${code}`, { couple, created: now }));
 });
+
+test("notes stay between two people and cannot be changed", async () => {
+  await pair();
+  const path = `couples/${couple}/notes/${randomUUID().toUpperCase()}`, note = { text: "Back by eight", who: "ann", at: Date.now() };
+  await refused(put("eve", path, { ...note, who: "eve" }));
+  await refused(put("ann", path, { ...note, who: "ben" }));
+  await refused(put("ann", path, { ...note, text: "" }));
+  await refused(put("ann", path, { ...note, text: "x".repeat(2001) }));
+  await allowed(put("ann", path, note));
+  assert.equal((await get("ben", path)).value.text, note.text);
+  await refused(get("eve", path));
+  await refused(put("ann", `${path}/text`, "Changed"));
+  await refused(remove("ben", path));
+});
+
+test("each person shows only their own presence and touch", async () => {
+  await pair();
+  await allowed(put("ann", `couples/${couple}/here/ann`, true));
+  await allowed(put("ann", `couples/${couple}/touch/ann`, { x: 400, y: 200 }));
+  assert.equal((await get("ben", `couples/${couple}/here/ann`)).value, true);
+  await refused(put("ann", `couples/${couple}/here/ben`, true));
+  await refused(put("ann", `couples/${couple}/here/ann`, "hello"));
+  await refused(put("ann", `couples/${couple}/touch/ann`, { x: 1, y: "a" }));
+  await refused(put("eve", `couples/${couple}/here/eve`, true));
+  await refused(remove("ben", `couples/${couple}/here/ann`));
+  await allowed(remove("ann", `couples/${couple}/here/ann`));
+  await allowed(remove("ann", `couples/${couple}/touch/ann`));
+});

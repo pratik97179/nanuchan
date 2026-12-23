@@ -55,6 +55,36 @@
             "$other": { ".validate": false }
           }
         },
+
+        // Written once, by the person who wrote it, and never edited.
+        "notes": {
+          "$note": {
+            ".write": "auth != null && !data.exists() && newData.exists() && (root.child('couples/' + $couple + '/members/first').val() === auth.uid || root.child('couples/' + $couple + '/members/second').val() === auth.uid)",
+            ".validate": "$note.matches(/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/) && newData.hasChildren(['text', 'who', 'at'])",
+            // The app allows 120 characters. Some emoji count as many more here.
+            "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2000" },
+            "who": { ".validate": "newData.val() === auth.uid" },
+            "at": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() < now + 300000" },
+            "$other": { ".validate": false }
+          }
+        },
+
+        // Who is looking at Miso right now, and where they touch. Gone when they leave.
+        "here": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (root.child('couples/' + $couple + '/members/first').val() === auth.uid || root.child('couples/' + $couple + '/members/second').val() === auth.uid)",
+            ".validate": "newData.val() === true"
+          }
+        },
+        "touch": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (root.child('couples/' + $couple + '/members/first').val() === auth.uid || root.child('couples/' + $couple + '/members/second').val() === auth.uid)",
+            ".validate": "newData.hasChildren(['x', 'y'])",
+            "x": { ".validate": "newData.isNumber() && newData.val() > -2000 && newData.val() < 2000" },
+            "y": { ".validate": "newData.isNumber() && newData.val() > -2000 && newData.val() < 2000" },
+            "$other": { ".validate": false }
+          }
+        },
         "$other": { ".validate": false }
       }
     }
