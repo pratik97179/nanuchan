@@ -1,1 +1,7 @@
 .DS_Store
+xcuserdata/
+DerivedData/
+build/
+*.xcresult
+# Personal signing team, see Config/App.xcconfig
+Config/Local.xcconfig
