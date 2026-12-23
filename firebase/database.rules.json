@@ -1,0 +1,62 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    // Which couple an account belongs to, and the code it is joining with.
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "couple": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{20,40}$/)"
+        },
+        "joining": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.isString() && newData.val().matches(/^[A-HJKMNP-Z2-9]{8}$/)"
+        },
+        "$other": { ".validate": false }
+      }
+    },
+
+    // Works for a day. Can be looked up by somebody who knows the code, never listed.
+    "invites": {
+      "$code": {
+        ".read": "auth != null && data.child('created').val() > now - 86400000",
+        ".write": "auth != null && ((!data.exists() && newData.exists() && (root.child('couples/' + newData.child('couple').val() + '/members/first').val() === auth.uid || root.child('couples/' + newData.child('couple').val() + '/members/second').val() === auth.uid)) || (data.exists() && !newData.exists() && (root.child('couples/' + data.child('couple').val() + '/members/first').val() === auth.uid || root.child('couples/' + data.child('couple').val() + '/members/second').val() === auth.uid)))",
+        ".validate": "$code.matches(/^[A-HJKMNP-Z2-9]{8}$/) && newData.hasChildren(['couple', 'created'])",
+        "couple": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{20,40}$/)" },
+        "created": { ".validate": "newData.val() === now" },
+        "$other": { ".validate": false }
+      }
+    },
+
+    "couples": {
+      "$couple": {
+        ".read": "auth != null && (data.child('members/first').val() === auth.uid || data.child('members/second').val() === auth.uid)",
+
+        // Two places. An empty place in an existing couple needs a fresh invite. Members can empty a place.
+        "members": {
+          "$place": {
+            ".write": "auth != null && ((!data.exists() && newData.val() === auth.uid && data.parent().child('first').val() !== auth.uid && data.parent().child('second').val() !== auth.uid && ((!root.child('couples/' + $couple).exists() && $place === 'first') || (root.child('invites/' + root.child('users/' + auth.uid + '/joining').val() + '/couple').val() === $couple && root.child('invites/' + root.child('users/' + auth.uid + '/joining').val() + '/created').val() > now - 86400000))) || (data.exists() && !newData.exists() && (data.parent().child('first').val() === auth.uid || data.parent().child('second').val() === auth.uid)))",
+            ".validate": "($place === 'first' || $place === 'second') && newData.isString()"
+          }
+        },
+
+        // Added once, by the person who did it, and never edited.
+        "events": {
+          "$event": {
+            ".write": "auth != null && !data.exists() && newData.exists() && (root.child('couples/' + $couple + '/members/first').val() === auth.uid || root.child('couples/' + $couple + '/members/second').val() === auth.uid)",
+            ".validate": "$event.matches(/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/) && newData.hasChildren(['kind', 'who', 'at'])",
+            "kind": { ".validate": "newData.isString() && newData.val().matches(/^(fed|bathed|groomed|played|stroked)$/)" },
+            "who": { ".validate": "newData.val() === auth.uid" },
+            // A phone clock may run a little fast.
+            "at": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() < now + 300000" },
+            "$other": { ".validate": false }
+          }
+        },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

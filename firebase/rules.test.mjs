@@ -1,0 +1,149 @@
+// Tries the database rules against a local emulator, so nothing reaches the real project:
+//   npx firebase-tools emulators:exec --only database --project demo-nanuchan "node --test"
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { before, beforeEach, test } from "node:test";
+
+const host = `http://${process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? "127.0.0.1:9000"}`;
+const ns = "demo-nanuchan";
+const couple = "-CoupleCoupleCouple1", code = "ABCDEFGH", now = { ".sv": "timestamp" };
+
+const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+/** The emulator accepts unsigned accounts. */
+function token(uid) {
+  const iat = Math.floor(Date.now() / 1000);
+  return `${part({ alg: "none", typ: "JWT" })}.${part({ sub: uid, user_id: uid, iat, exp: iat + 3600, aud: ns, iss: `https://securetoken.google.com/${ns}` })}.`;
+}
+async function call(who, method, path, value) {
+  const headers = who === "owner" ? { Authorization: "Bearer owner" } : {};
+  const auth = who && who !== "owner" ? `&auth=${token(who)}` : "";
+  const reply = await fetch(`${host}/${path}.json?ns=${ns}${auth}`, { method, headers, body: value === undefined ? undefined : JSON.stringify(value) });
+  const text = await reply.text();
+  if (reply.status !== 200 && !/permission.denied/i.test(text)) throw new Error(`${reply.status} ${text}`);
+  return { ok: reply.status === 200, value: reply.status === 200 ? JSON.parse(text) : undefined };
+}
+const put = (who, path, value) => call(who, "PUT", path, value);
+const get = (who, path) => call(who, "GET", path);
+const remove = (who, path) => call(who, "DELETE", path);
+const allowed = async (request) => assert.equal((await request).ok, true, "should be allowed");
+const refused = async (request) => assert.equal((await request).ok, false, "should be refused");
+const care = (who, more = {}) => ({ kind: "fed", who, at: Date.now(), ...more });
+const eventPath = () => `couples/${couple}/events/${randomUUID().toUpperCase()}`;
+
+/** The same steps as SharedHome.swift. */
+async function invite() {
+  await allowed(put("ann", `couples/${couple}/members/first`, "ann"));
+  await allowed(put("ann", "users/ann/couple", couple));
+  await allowed(put("ann", `invites/${code}`, { couple, created: now }));
+}
+async function join(who) {
+  await allowed(put(who, `users/${who}/joining`, code));
+  return put(who, `couples/${couple}/members/second`, who);
+}
+async function pair() {
+  await invite();
+  await allowed(join("ben"));
+}
+
+before(async () => {
+  const reply = await fetch(`${host}/.settings/rules.json?ns=${ns}`, {
+    method: "PUT", headers: { Authorization: "Bearer owner" }, body: readFileSync(new URL("database.rules.json", import.meta.url)),
+  });
+  assert.equal(reply.status, 200, await reply.text());
+});
+beforeEach(() => put("owner", "", null));
+
+test("two people pair up and share care", async () => {
+  await invite();
+  await allowed(put("ben", "users/ben/joining", code));
+  assert.equal((await get("ben", `invites/${code}/couple`)).value, couple);
+  await allowed(put("ben", `couples/${couple}/members/second`, "ben"));
+  await allowed(put("ben", "users/ben/couple", couple));
+  await allowed(remove("ben", `invites/${code}`));
+  await allowed(remove("ben", "users/ben/joining"));
+  await allowed(put("ann", eventPath(), care("ann")));
+  await allowed(put("ben", eventPath(), care("ben")));
+  assert.equal(Object.keys((await get("ann", `couples/${couple}/events`)).value).length, 2);
+  assert.equal((await get("ann", "users/ann/couple")).value, couple);
+});
+
+test("strangers see and change nothing", async () => {
+  await pair();
+  for (const who of [undefined, "eve"]) {
+    for (const path of ["", "users", "users/ann", "invites", "couples", `couples/${couple}`, `couples/${couple}/events`]) await refused(get(who, path));
+    await refused(put(who, eventPath(), care(who ?? "ann")));
+    await refused(put(who, `invites/HGFEDCBA`, { couple, created: now }));
+    await refused(remove(who, `invites/${code}`));
+    await refused(remove(who, `couples/${couple}/members/first`));
+    await refused(put(who, "users/ann/couple", couple));
+  }
+});
+
+test("joining needs a valid, fresh invite", async () => {
+  await invite();
+  await refused(put("eve", `couples/${couple}/members/second`, "eve"));
+  await allowed(put("eve", "users/eve/joining", "HGFEDCBA"));
+  await refused(put("eve", `couples/${couple}/members/second`, "eve"));
+  await put("owner", `invites/${code}/created`, Date.now() - 25 * 3600 * 1000);
+  await refused(get("eve", `invites/${code}`));
+  await refused(join("eve"));
+});
+
+test("a home has two places, one per person", async () => {
+  await pair();
+  await refused(join("eve"));
+  await refused(put("eve", `couples/${couple}/members/third`, "eve"));
+  await refused(put("ann", `couples/${couple}/members/second`, "ann"));
+  await allowed(remove("ben", `couples/${couple}/members/second`));
+  await allowed(put("ann", "users/ann/joining", code));
+  await refused(put("ann", `couples/${couple}/members/second`, "ann"));
+});
+
+test("somebody who left cannot come back without a new invite", async () => {
+  await pair();
+  await allowed(remove("ann", `invites/${code}`));
+  await allowed(remove("ben", `couples/${couple}/members/second`));
+  await refused(get("ben", `couples/${couple}`));
+  await refused(put("ben", `couples/${couple}/members/second`, "ben"));
+  await refused(put("ben", eventPath(), care("ben")));
+});
+
+test("a home that both people left stays closed", async () => {
+  await pair();
+  await allowed(put("ann", eventPath(), care("ann")));
+  await allowed(remove("ann", `invites/${code}`));
+  await allowed(remove("ann", `couples/${couple}/members/first`));
+  await allowed(remove("ben", `couples/${couple}/members/second`));
+  await refused(put("eve", `couples/${couple}/members/first`, "eve"));
+});
+
+test("history cannot be edited, deleted or forged", async () => {
+  await pair();
+  const path = eventPath();
+  await allowed(put("ann", path, care("ann")));
+  await refused(put("ann", path, care("ann", { kind: "played" })));
+  await refused(put("ann", `${path}/kind`, "played"));
+  await refused(remove("ann", path));
+  await refused(remove("ann", `couples/${couple}/events`));
+  await refused(remove("ann", `couples/${couple}`));
+  await refused(put("ann", eventPath(), care("ben")));
+});
+
+test("malformed care is refused", async () => {
+  await pair();
+  await refused(put("ann", eventPath(), care("ann", { kind: "flown" })));
+  await refused(put("ann", eventPath(), care("ann", { at: Date.now() + 3600 * 1000 })));
+  await refused(put("ann", eventPath(), care("ann", { at: "now" })));
+  await refused(put("ann", eventPath(), care("ann", { extra: "x" })));
+  await refused(put("ann", eventPath(), { kind: "fed", who: "ann" }));
+  await refused(put("ann", `couples/${couple}/events/short`, care("ann")));
+});
+
+test("invites cannot be aimed at someone else's home or backdated", async () => {
+  await invite();
+  await refused(put("eve", "invites/HGFEDCBA", { couple, created: now }));
+  await refused(put("ann", "invites/HGFEDCBA", { couple, created: Date.now() + 9e9 }));
+  await refused(put("ann", "invites/bad", { couple, created: now }));
+  await refused(put("ann", `invites/${code}`, { couple, created: now }));
+});
