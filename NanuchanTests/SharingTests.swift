@@ -47,6 +47,17 @@ struct SharingTests {
         #expect(restarted.undelivered.map(\.kind) == [.played])
     }
 
+    @Test func movingHomeSendsEverythingAgain() {
+        var pet = Pet()
+        pet.move(into: "mine")
+        pet.remember(.fed, by: .you, at: hours(0))
+        pet.receive(read(send(pet, from: "a"), on: "a"))
+        pet.move(into: "mine")
+        #expect(pet.undelivered.isEmpty)
+        pet.move(into: "partner's")
+        #expect(pet.undelivered.count == 1)
+    }
+
     @Test func strokingAtTheSameTimeCountsOnceEach() {
         var pet = Pet()
         for minute in 0..<6 { pet.remember(.stroked, by: minute.isMultiple(of: 2) ? .you : .partner, at: hours(Double(minute) / 60)) }
@@ -58,7 +69,6 @@ struct SharingTests {
         let pet = try JSONDecoder().decode(Pet.self, from: old)
         #expect(pet.events.map(\.kind) == [.fed])
         #expect(pet.undelivered.count == 1)
-        #expect(pet.noteAnswered)
     }
 
     @Test func unknownEventsAreSkipped() throws {
@@ -75,5 +85,45 @@ struct SharingTests {
     @Test(arguments: ["", "ABCD", "ABCDEFGHJ", "ABCD EFG0", "../../ab"])
     func wrongCodesAreRefused(typed: String) {
         #expect(InviteCode(typed: typed) == nil)
+    }
+
+    @Test func notesGoBackAndForth() {
+        var mine = Pet(), yours = Pet()
+        mine.write("Back by eight", at: hours(0))
+        let sent = mine.undeliveredNotes.map { ($0.id.uuidString, SharedNote($0, by: "a")) }
+        yours.receive(sent.compactMap { $1.note(id: $0, on: "b") })
+        mine.receive(sent.compactMap { $1.note(id: $0, on: "a") })
+        #expect(mine.undeliveredNotes.isEmpty)
+        #expect(mine.waitingNote == nil)
+        #expect(yours.waitingNote?.text == "Back by eight")
+        yours.write("See you then", at: hours(1))
+        #expect(yours.waitingNote == nil)
+        #expect(yours.undeliveredNotes.map(\.text) == ["See you then"])
+    }
+
+    @Test @MainActor func aPartnerArrives() throws {
+        let store = PetStore(file: URL.temporaryDirectory.appending(path: "\(UUID()).json"))
+        let noon = try #require(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: start))
+        let model = HomeModel(store: store, now: { noon }, pause: { _ in })
+        #expect(model.note == nil && !model.isShared && !model.partnerHere)
+
+        model.share()
+        #expect(model.note == nil && !model.noteWaiting.current && !model.partnerHere)
+        #expect(model.isShared && model.traces.isEmpty && model.moments.isEmpty)
+
+        model.receive([PetEvent(kind: .fed, who: .partner, date: noon)], live: true)
+        #expect(model.caption.unmarked == "Your partner filled the bowl.")
+        #expect(model.mood.current == .happy)
+        #expect(model.traces.count == 1)
+
+        model.receive([Note(who: .partner, text: "Hello", date: noon)], live: true)
+        #expect(model.noteWaiting.current && model.note?.text == "Hello")
+
+        // Without signal, the next start still knows the real partner.
+        let restarted = HomeModel(store: store, now: { noon }, pause: { _ in })
+        #expect(restarted.isShared && restarted.note?.text == "Hello" && !restarted.partnerHere)
+        restarted.reply("  Hi  ")
+        #expect(restarted.undeliveredNotes.map(\.text) == ["Hi"])
+        #expect(!restarted.noteWaiting.current)
     }
 }

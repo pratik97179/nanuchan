@@ -20,3 +20,21 @@ nonisolated struct SharedEvent: Codable, Equatable, Sendable {
         return PetEvent(id: id, kind: kind, who: who == account ? .you : .partner, date: Date(timeIntervalSince1970: Double(at) / 1000))
     }
 }
+
+/// A note as it lies in the shared history.
+nonisolated struct SharedNote: Codable, Equatable, Sendable {
+    let who: String
+    let text: String
+    /// Milliseconds since 1970.
+    let at: Int
+
+    init(_ note: Note, by account: String) {
+        who = account
+        text = note.text
+        at = Int((note.date.timeIntervalSince1970 * 1000).rounded())
+    }
+
+    func note(id: String, on account: String) -> Note? {
+        UUID(uuidString: id).map { Note(id: $0, who: who == account ? .you : .partner, text: text, date: Date(timeIntervalSince1970: Double(at) / 1000)) }
+    }
+}

@@ -23,15 +23,26 @@ nonisolated struct PetEvent: Codable, Equatable, Sendable {
     }
 }
 
+/// Something one person wrote to the other. Never edited afterwards.
+nonisolated struct Note: Codable, Equatable, Sendable {
+    var id = UUID()
+    let who: Person
+    let text: String
+    let date: Date
+}
+
 /// Everything that is remembered about Miso. Needs, moods and character are all worked out from the events,
 /// so they cannot disagree with the history.
 nonisolated struct Pet: Codable, Equatable, Sendable {
     /// Oldest first.
     private(set) var events: [PetEvent] = []
-    /// Your events that have reached the shared history. Nil in files saved before sharing existed.
+    // Nil in files saved before sharing existed.
+    private var writtenNotes: [Note]?
+    /// Your events and notes that have reached the shared history.
     private var delivered: Set<UUID>?
+    private var shared: Bool?
+    private var home: String?
     var lastVisit: Date?
-    var noteAnswered = false
 
     /// How Miso feels, and what there is to say about it.
     struct Feeling: Equatable, Sendable {
@@ -60,8 +71,39 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
 
     // MARK: Sharing
 
-    /// Your care that the other phone cannot know about yet.
-    var undelivered: [PetEvent] { events.filter { $0.who == .you && !(delivered?.contains($0.id) ?? false) } }
+    /// Whether a real partner shares Miso, also while there is no connection.
+    var isShared: Bool {
+        get { shared ?? false }
+        set { shared = newValue }
+    }
+    /// Oldest first.
+    var notes: [Note] { writtenNotes ?? [] }
+    /// Your partner's latest note, until you have written back.
+    var waitingNote: Note? { notes.last.flatMap { $0.who == .partner ? $0 : nil } }
+
+    /// Your care and notes that the other phone cannot know about yet.
+    var undelivered: [PetEvent] { events.filter { $0.who == .you && !isDelivered($0.id) } }
+    var undeliveredNotes: [Note] { notes.filter { $0.who == .you && !isDelivered($0.id) } }
+    private func isDelivered(_ id: UUID) -> Bool { delivered?.contains(id) ?? false }
+
+    /// Everything of yours has to be sent again to a home that has not seen it.
+    mutating func move(into home: String) {
+        guard home != self.home else { return }
+        self.home = home
+        delivered = []
+    }
+
+    mutating func write(_ text: String, at date: Date) { add([Note(who: .you, text: text, date: date)]) }
+
+    private mutating func add(_ new: [Note]) {
+        var known = Set(notes.map(\.id))
+        writtenNotes = (notes + new.filter { known.insert($0.id).inserted }).sorted { ($0.date, $0.id.uuidString) < ($1.date, $1.id.uuidString) }
+    }
+
+    mutating func receive(_ shared: [Note]) {
+        add(shared)
+        delivered = (delivered ?? []).union(shared.lazy.filter { $0.who == .you }.map(\.id))
+    }
 
     /// Takes in events from the shared history, in any order and any number of times.
     mutating func receive(_ shared: [PetEvent]) {
@@ -127,7 +169,7 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
             return Feeling(mood: .sleeping, line: bedtime ? Mood.sleeping.reason : "*Worn out* from all that yarn. A short nap.")
         }
         if isHungry(at: now) {
-            return Feeling(mood: .hungry, line: noteAnswered ? Mood.hungry.reason : "Miso *dragged* the bowl over to you.")
+            return Feeling(mood: .hungry, line: last(.fed) == nil ? "Miso *dragged* the bowl over to you." : Mood.hungry.reason)
         }
         if let latest = events.last, now.timeIntervalSince(latest.date) < Self.glowsFor {
             return switch latest.kind {

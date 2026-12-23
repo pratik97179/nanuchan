@@ -7,7 +7,7 @@ Miso lives in a garden house that follows the real time of day. It gets hungry, 
 ## Tech
 
 - **App:** Swift 6 and SwiftUI, for iPhone only. Miso and the lettering are drawn in code with `Canvas`.
-- **Sharing:** Firebase Realtime Database and anonymous Firebase sign-in, added with Swift Package Manager.
+- **Sharing:** Firebase Realtime Database and Google sign-in, added with Swift Package Manager.
 - **Tests:** Swift Testing.
 
 ## Run it
@@ -30,12 +30,18 @@ Xcode downloads the Firebase SDK the first time. The app does not need a Firebas
 Only needed for sharing Miso between two phones.
 
 1. Create a Firebase project. The free Spark plan covers what is used here.
-2. Under **Authentication**, enable **Anonymous** sign-in.
+2. Under **Authentication**, enable **Google** sign-in.
 3. Create a **Realtime Database** in locked mode.
 4. Publish the contents of `firebase/database.rules.json` as the database rules. They limit a couple's data to its two members.
 5. Add an Apple app with your bundle identifier. Put its `GoogleService-Info.plist` in `Nanuchan/Resources/`. Git ignores this file.
 
-Create the database before downloading the file. Otherwise the file has no `DATABASE_URL`, and you have to download it again.
+6. Add the file's `REVERSED_CLIENT_ID` to `Config/Local.xcconfig`, so Google can lead back to the app:
+
+   ```
+   GOOGLE_URL_SCHEME = com.googleusercontent.apps.XXXXXXXXXX
+   ```
+
+Enable Google sign-in and create the database before downloading the file. Otherwise it has no `CLIENT_ID` or `DATABASE_URL`, and you have to download it again.
 
 ## Test
 

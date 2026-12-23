@@ -1,3 +1,4 @@
-// Put your own signing team in Config/Local.xcconfig (not tracked):
+// Put your own values in Config/Local.xcconfig (not tracked):
 // DEVELOPMENT_TEAM = XXXXXXXXXX
+// GOOGLE_URL_SCHEME = the REVERSED_CLIENT_ID from GoogleService-Info.plist
 #include? "Local.xcconfig"

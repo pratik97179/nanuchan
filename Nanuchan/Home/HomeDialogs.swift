@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The note from your partner. Turn it over to write back.
+/// The note from your partner. Turn it over to write back. Without one, it is a fresh page of your own.
 struct NoteLeaf: View {
+    let note: (text: String, detail: String)?
     let stage: Stage
     let send: (String) -> Void
     @State private var turned = false
@@ -13,10 +14,11 @@ struct NoteLeaf: View {
     var body: some View {
         let s = stage.scale
         ZStack {
-            face(front).modifier(Flip(angle: turned ? 180 : 0, showsFront: true))
-            face(back).modifier(Flip(angle: turned ? 180 : 0, showsFront: false))
+            if let note { face(front(note)).modifier(Flip(angle: isTurned ? 180 : 0, showsFront: true)) }
+            face(back).modifier(Flip(angle: isTurned ? 180 : 0, showsFront: false))
         }
         .animation(.timingCurve(0.4, 0.1, 0.2, 1, duration: 0.6), value: turned)
+        .onAppear { if note == nil { writing = true } }
         .frame(width: 360 * s, height: 232 * s)
         // The keyboard covers the lower half, so the page moves up while you write.
         .offset(y: writing ? -66 * s : -6 * s)
@@ -25,10 +27,12 @@ struct NoteLeaf: View {
         .accessibilityAddTraits(.isModal)
     }
 
-    private var front: some View {
+    private var isTurned: Bool { turned || note == nil }
+
+    private func front(_ note: (text: String, detail: String)) -> some View {
         VStack(alignment: .leading, spacing: 10 * stage.scale) {
-            Text(SampleDay.note).font(stage.font(23))
-            Text(SampleDay.noteDetail).font(stage.font(13)).foregroundStyle(Color(hex: "#5D605E"))
+            Text(note.text).font(stage.font(23))
+            Text(note.detail).font(stage.font(13)).foregroundStyle(Color(hex: "#5D605E"))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .overlay(alignment: .bottomTrailing) {
@@ -41,12 +45,12 @@ struct NoteLeaf: View {
     }
 
     private var back: some View {
-        TextField("", text: $reply, prompt: Text("Write on the back").foregroundStyle(Color(hex: "#6C6A66")), axis: .vertical)
+        TextField("", text: $reply, prompt: Text(note == nil ? "Write a note" : "Write on the back").foregroundStyle(Color(hex: "#6C6A66")), axis: .vertical)
             .font(stage.font(22))
             .lineLimit(1...4)
             .focused($writing)
             .submitLabel(.done)
-            .accessibilityLabel("Your reply")
+            .accessibilityLabel(note == nil ? "Your note" : "Your reply")
             .onChange(of: reply) {
                 // Return puts the keyboard away instead of starting a new line.
                 if reply.contains("\n") { writing = false }
@@ -100,28 +104,35 @@ private struct Flip: ViewModifier, Animatable {
 }
 
 /// A folded corner of paper that acts as the button.
-private struct FoldButton: View {
+struct FoldButton: View {
     let words: String
     let mine: Bool
     let stage: Stage
     let action: () -> Void
 
     var body: some View {
+        Button(action: action) { FoldLabel(words: words, mine: mine, stage: stage) }.buttonStyle(.plain)
+    }
+}
+
+struct FoldLabel: View {
+    let words: String
+    let mine: Bool
+    let stage: Stage
+
+    var body: some View {
         let s = stage.scale
-        Button(action: action) {
-            Text(words)
-                .font(stage.font(14))
-                .foregroundStyle(Color(hex: mine ? "#4A1D14" : "#14343A"))
-                .padding(.leading, 30 * s)
-                .padding(.trailing, 22 * s)
-                .frame(minHeight: 48 * s)
-                .background(
-                    LinearGradient(colors: mine ? [Color(hex: "#F6B3A3"), Color(hex: "#FBCFC3")] : [Color(hex: "#A9DDE2"), Color(hex: "#C9EEF0")], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: Fold(cut: 16 * s)
-                )
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
+        Text(words)
+            .font(stage.font(14))
+            .foregroundStyle(Color(hex: mine ? "#4A1D14" : "#14343A"))
+            .padding(.leading, 30 * s)
+            .padding(.trailing, 22 * s)
+            .frame(minHeight: 48 * s)
+            .background(
+                LinearGradient(colors: mine ? [Color(hex: "#F6B3A3"), Color(hex: "#FBCFC3")] : [Color(hex: "#A9DDE2"), Color(hex: "#C9EEF0")], startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: Fold(cut: 16 * s)
+            )
+            .contentShape(.rect)
     }
 
     private struct Fold: Shape {

@@ -3,8 +3,8 @@ import SwiftUI
 struct HomeView: View {
     static let space = "house"
 
-    private enum Dialog { case light, note }
-    private struct SendTrigger: Equatable { let open: Bool, waiting: [PetEvent] }
+    private enum Dialog { case light, note, pair }
+    private struct SendTrigger: Equatable { let open: Bool, care: [PetEvent], notes: [Note] }
 
     @State private var model = HomeModel()
     @State private var shared = SharedHome()
@@ -53,15 +53,32 @@ struct HomeView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: model.strokes)
         .sensoryFeedback(.impact(weight: .medium), trigger: model.knocks)
         .onChange(of: phase) { old, new in
-            if new == .background { model.leave() }
-            if old == .background { model.arrive() }
+            if new == .background {
+                model.leave()
+                shared.leave()
+            }
+            if old == .background {
+                model.arrive()
+                shared.arrive()
+            }
         }
         .task {
-            shared.start { model.receive($0) }
+            shared.start { news in
+                switch news {
+                case .opened(let home): model.open(home: home)
+                case .together: model.share()
+                case .care(let events, let live): model.receive(events, live: live)
+                case .notes(let notes, let live): model.receive(notes, live: live)
+                case .here(let isHere): model.partner(isHere: isHere)
+                case .touch(let point): model.partner(touches: point)
+                }
+            }
+            shared.arrive()
         }
-        .onChange(of: shared.isOpen, initial: true) { model.isShared = shared.isOpen }
-        .onChange(of: SendTrigger(open: shared.isOpen, waiting: model.undelivered)) { _, new in
-            if new.open { shared.send(new.waiting) }
+        .onOpenURL { SharedHome.handle($0) }
+        .onChange(of: model.isShared) { if dialog == .pair { dialog = nil } }
+        .onChange(of: SendTrigger(open: shared.isOpen, care: model.undelivered, notes: model.undeliveredNotes)) { _, new in
+            if new.open { shared.send(new.care, new.notes) }
         }
         .task {
             while !Task.isCancelled {
@@ -96,6 +113,7 @@ struct HomeView: View {
         DragGesture(minimumDistance: 0)
             .onChanged { touch in
                 finger = stage.toDesign(touch.location)
+                shared.touch(finger)
                 touching.set(true, at: .now)
                 guard Self.misoArea.contains(stage.toDesign(touch.startLocation)) else { return }
                 if let lastTouch { strokeLength += hypot(finger.x - lastTouch.x, finger.y - lastTouch.y) }
@@ -110,6 +128,7 @@ struct HomeView: View {
                 lastTouch = nil
                 strokeLength = 0
                 touching.set(false, at: .now)
+                shared.touch(nil)
             }
     }
 
@@ -130,30 +149,30 @@ struct HomeView: View {
             .accessibilityLabel("\(name). Change your light and name.")
             .placed(x: 54, y: 12, width: 160, height: 44, on: stage)
 
-            Button { model.toggleTraces() } label: {
+            Button { if model.isShared { model.toggleTraces() } else { dialog = .pair } } label: {
                 HStack(spacing: 8 * s) {
-                    word("Here now", color: model.tracesShown ? .aqua : .words, on: stage)
-                    PersonLight(color: .aqua, size: 11 * s)
+                    word(!model.isShared ? "Invite" : model.partnerHere ? "Here now" : "Away", color: model.tracesShown ? .aqua : .words, on: stage)
+                    PersonLight(color: .aqua, size: 11 * s).opacity(model.partnerHere ? 1 : 0.35)
                 }
                 .padding(.horizontal, 8 * s)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 .contentShape(.rect)
             }
-            .accessibilityLabel("Your partner is here. Show what they left today.")
+            .accessibilityLabel(model.isShared ? "Your partner is \(model.partnerHere ? "here" : "away"). Show what they left today." : "Invite your partner")
             .accessibilityAddTraits(model.tracesShown ? .isSelected : [])
             .placed(x: 690, y: 6, width: 100, height: 44, on: stage)
 
-            if model.noteWaiting.current {
+            if model.isShared {
                 Button { dialog = .note } label: {
                     HStack(spacing: 5 * s) {
-                        word("Left a note", on: stage)
+                        word(model.noteWaiting.current ? "Left a note" : "Write a note", on: stage)
                         pictures[.note].resizable().frame(width: 22.4 * s, height: 16.3 * s).rotationEffect(.degrees(5))
                     }
                     .padding(.trailing, 4 * s)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                     .contentShape(.rect)
                 }
-                .accessibilityLabel("Open the note from your partner")
+                .accessibilityLabel(model.noteWaiting.current ? "Open the note from your partner" : "Write your partner a note")
                 .placed(x: 680, y: 50, width: 110, height: 32, on: stage)
             }
 
@@ -181,7 +200,7 @@ struct HomeView: View {
     }
 
     private func traces(on stage: Stage) -> some View {
-        ForEach(SampleDay.traces, id: \.words) { trace in
+        ForEach(model.traces, id: \.words) { trace in
             VStack(spacing: 4 * stage.scale) {
                 Ellipse().stroke(Color.aqua, lineWidth: 1).frame(width: 22 * stage.scale, height: 7 * stage.scale).shadow(color: .aqua.opacity(0.7), radius: 6)
                 Text(trace.words).font(stage.font(12.5)).foregroundStyle(Color(hex: "#E9FCFF")).wordShade().fixedSize()
@@ -220,8 +239,13 @@ struct HomeView: View {
                 .transition(.opacity)
                 .accessibilityAction(.escape) { dialog = nil }
         }
+        if dialog == .pair {
+            PairingDialog(shared: shared, stage: stage)
+                .transition(.opacity)
+                .accessibilityAction(.escape) { dialog = nil }
+        }
         if dialog == .note {
-            NoteLeaf(stage: stage) { words in
+            NoteLeaf(note: model.note, stage: stage) { words in
                 dialog = nil
                 model.reply(words)
             }

@@ -58,14 +58,12 @@ struct PetTests {
         var date = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: start)!
         let before = HomeModel(store: store, now: { date }, pause: { _ in })
         await before.use(.feed)
-        before.reply("See you soon")
         before.leave()
 
         date += 14 * 86400
         let after = HomeModel(store: store, now: { date }, pause: { _ in })
         #expect(after.mood.current == .happy)
         #expect(after.caption.unmarked == "You're back! Miso saw you first.")
-        #expect(!after.noteWaiting.current)
         #expect(after.foodLeft == 1)
         date += 30
         after.followClock()

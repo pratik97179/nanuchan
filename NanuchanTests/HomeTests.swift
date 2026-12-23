@@ -86,6 +86,7 @@ struct HomeTests {
 
     @Test func emptyReplyKeepsTheNote() {
         let model = home(hour: 19)
+        model.receive([Note(who: .partner, text: "Back by eight", date: time(18))], live: false)
         model.reply("  ")
         #expect(model.noteWaiting.current)
         model.reply("Home by seven")

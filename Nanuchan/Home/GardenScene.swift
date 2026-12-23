@@ -185,7 +185,12 @@ struct GardenScene {
         let idle = CGPoint(x: 312 + sin(time / 1.7) * 12, y: 200 + sin(time / 1.1) * 9)
         let yours = CGPoint(x: idle.x + (finger.x - idle.x) * attention, y: idle.y + (finger.y - 14 - idle.y) * attention)
         drawLight(.coral, at: yours, in: context)
-        drawLight(.aqua, at: CGPoint(x: 548 + sin(time / 1.5 + 2) * 13, y: 196 + sin(time / 1.25) * 10), in: context)
+        guard model.partnerHere else { return }
+        let rest = CGPoint(x: 548 + sin(time / 1.5 + 2) * 13, y: 196 + sin(time / 1.25) * 10), touch = model.partnerTouch
+        func place(_ point: CGPoint?) -> CGPoint { point.map { CGPoint(x: $0.x, y: $0.y - 14) } ?? rest }
+        // Touches arrive about ten times a second, so the light glides from one to the next.
+        let from = place(touch.previous), to = place(touch.current), p = progress(since: touch.date, over: touch.previous == nil || touch.current == nil ? 0.3 : 0.12)
+        drawLight(.aqua, at: CGPoint(x: from.x + (to.x - from.x) * p, y: from.y + (to.y - from.y) * p), in: context)
     }
 
     private func drawLight(_ color: Color, at point: CGPoint, in context: GraphicsContext) {

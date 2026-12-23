@@ -26,17 +26,23 @@ extension Moment {
     }
 }
 
-/// Stand-in for your partner's half of the day, taken from the approved design. Real history replaces it once two phones share one cat.
-nonisolated enum SampleDay {
-    static func moments(in day: LastDay) -> [Moment] {
-        [
-            Moment(date: day.latest(hour: 23), who: .partner, mood: .sleeping, line: "Your partner stayed until Miso *fell asleep.*"),
-            Moment(date: day.latest(hour: 11), who: .partner, mood: .curious, line: "Your partner *rolled* the yarn from far away.", yarn: true),
-        ]
+/// Where in the house your partner left a mark, and what they did there.
+nonisolated struct Trace: Equatable, Sendable {
+    let x: Double, y: Double
+    let words: String
+
+    static let note = Trace(x: 540, y: 303, words: "Left you a note")
+}
+
+extension Trace {
+    init(_ event: PetEvent) {
+        let (x, y, words) = switch event.kind {
+        case .fed: (316.0, 300.0, "Filled the bowl")
+        case .stroked: (424.0, 116.0, "Stroked Miso")
+        case .bathed: (578.0, 222.0, "Bathed Miso")
+        case .groomed: (270.0, 222.0, "Combed Miso")
+        case .played: (578.0, 150.0, "Rolled the yarn")
+        }
+        self.init(x: x, y: y, words: "\(words), \(event.date.formatted(.dateTime.hour()).lowercased())")
     }
-    static let traces: [(x: Double, y: Double, words: String)] = [
-        (316, 300, "Washed the bowl, 5 pm"), (540, 303, "Left you a note"), (424, 116, "Stroked Miso behind the ear"),
-    ]
-    static let note = "Saved you the warm spot. Back by eight."
-    static let noteDetail = "Miso chewed the corner."
 }

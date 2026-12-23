@@ -98,14 +98,28 @@ final class HomeModel {
     var letterShown: Bool { noteWaiting.current && isNow }
 
     var foodLeft: Double { pet.foodLeft(at: now()) }
-    /// Whether Miso is shared with a real partner. Until then a sample day stands in for theirs.
-    var isShared = false
-    /// What can be looked back at.
-    var moments: [Moment] {
-        pet.events.filter { day.position(of: $0.date) != nil }.map(Moment.init) + (isShared ? [] : SampleDay.moments(in: day))
+    /// Whether your partner shares Miso.
+    var isShared: Bool { pet.isShared }
+    /// Whether your partner is looking at Miso right now.
+    private(set) var partnerHere = false
+    /// Where your partner touches, or nil.
+    private(set) var partnerTouch = Change<CGPoint?>(nil)
+    /// Your partner's note, and the small line below it.
+    var note: (text: String, detail: String)? {
+        pet.waitingNote.map { ($0.text, $0.date.formatted(.dateTime.weekday(.wide).hour().minute())) }
     }
+    /// What your partner did today, where they did it.
+    var traces: [Trace] {
+        let day = day
+        var latest: [PetEvent.Kind: PetEvent] = [:]
+        for event in pet.events where event.who == .partner && day.position(of: event.date) != nil { latest[event.kind] = event }
+        return latest.values.map(Trace.init) + (noteWaiting.current ? [Trace.note] : [])
+    }
+    /// What can be looked back at.
+    var moments: [Moment] { pet.events.filter { day.position(of: $0.date) != nil }.map(Moment.init) }
     /// Your care that still has to reach the shared history.
     var undelivered: [PetEvent] { pet.undelivered }
+    var undeliveredNotes: [Note] { pet.undeliveredNotes }
 
     private var pet: Pet
     private var feeling: Pet.Feeling {
@@ -133,7 +147,7 @@ final class HomeModel {
         self.pause = pause
         let pet = store.load()
         self.pet = pet
-        noteWaiting = Change(!pet.noteAnswered)
+        noteWaiting = Change(pet.waitingNote != nil)
         mood = Change(.calm)
         caption = ""
         arrive()
@@ -164,12 +178,52 @@ final class HomeModel {
         store.save(pet)
     }
 
-    /// Care from the shared history arrived. Miso answers to it at the next quiet moment.
-    func receive(_ events: [PetEvent]) {
+    // MARK: The shared home
+
+    func open(home: String) {
+        pet.move(into: home)
+        store.save(pet)
+    }
+
+    /// Two people share Miso from now on.
+    func share() {
+        guard !isShared else { return }
+        pet.isShared = true
+        store.save(pet)
+        guard caring.current == nil else { return }
+        look(at: 1)
+        settle(.happy, "Now Miso has *two* of you.")
+    }
+
+    /// Care from the shared history arrived. Miso answers at once if it happens right now.
+    func receive(_ events: [PetEvent], live: Bool) {
+        let known = Set(pet.events.map(\.id))
         pet.receive(events)
         store.save(pet)
-        followClock()
+        if live, isNow, caring.current == nil, let event = events.last, !known.contains(event.id), now().timeIntervalSince(event.date) < 60 {
+            add(.heart(.partner), at: CGPoint(x: 444, y: 168), travel: CGVector(dx: 12, dy: -62), for: 1.5)
+            settle(event.kind == .bathed ? .calm : .happy, Moment(event).line)
+        } else {
+            followClock()
+        }
     }
+
+    func receive(_ notes: [Note], live: Bool) {
+        let before = pet.waitingNote
+        pet.receive(notes)
+        store.save(pet)
+        noteWaiting.set(pet.waitingNote != nil, at: now())
+        guard live, isNow, caring.current == nil, let note = pet.waitingNote, note != before else { return }
+        answeringUntil = now().addingTimeInterval(20)
+        caption = "Miso *brings* you a note."
+    }
+
+    func partner(isHere: Bool) {
+        partnerHere = isHere
+        if !isHere { partnerTouch.set(nil, at: now()) }
+    }
+
+    func partner(touches point: CGPoint?) { partnerTouch.set(point, at: now()) }
 
     // MARK: Looking back
 
@@ -354,21 +408,21 @@ final class HomeModel {
     func toggleTraces() {
         if tracesShown {
             tracesShown = false
-            caption = "Your partner is here."
+            caption = partnerHere ? "Your partner is here." : "Your partner is *away.*"
         } else {
             look(at: 1)
             tracesShown = true
-            caption = "What your partner touched today."
+            caption = traces.isEmpty ? "Your partner has not been by today." : "What your partner touched today."
         }
     }
 
     func reply(_ words: String) {
         guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            caption = "Nothing written yet. The note stays here."
+            caption = noteWaiting.current ? "Nothing written yet. The note stays here." : "Nothing written yet."
             return
         }
+        pet.write(words.trimmingCharacters(in: .whitespacesAndNewlines), at: now())
         noteWaiting.set(false, at: now())
-        pet.noteAnswered = true
         store.save(pet)
         wake()
         answeringUntil = now().addingTimeInterval(20)
@@ -403,6 +457,8 @@ final class HomeModel {
 
     private func addHearts() {
         add(.heart(.you), at: CGPoint(x: 400, y: 168), travel: CGVector(dx: -12, dy: -62), for: 1.5)
+        // Your partner's heart joins when you are both touching Miso.
+        guard partnerTouch.current != nil else { return }
         add(.heart(.partner), at: CGPoint(x: 444, y: 168), travel: CGVector(dx: 12, dy: -62), after: 0.14, for: 1.5)
     }
 }
