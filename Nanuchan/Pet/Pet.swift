@@ -2,16 +2,19 @@ import Foundation
 
 /// Something a person did with Miso. Never edited afterwards.
 nonisolated struct PetEvent: Codable, Equatable, Sendable {
-    /// `paired` brings the egg, and `hatched` opens it.
-    enum Kind: String, Codable, Sendable { case fed, bathed, groomed, played, stroked, paired, warmed, hatched }
+    /// `paired` brings two people together, `chosen` is the egg they agreed on, and `hatched` opens it.
+    /// `warmed` is only found in older histories, from when an egg took days to open.
+    enum Kind: String, Codable, Sendable { case fed, bathed, groomed, played, stroked, paired, chosen, warmed, hatched }
     /// The same on both phones, so an event that arrives twice counts once.
     let id: UUID
     let kind: Kind
     let who: Person
     let date: Date
+    /// Which egg was chosen.
+    let egg: Int?
 
-    init(id: UUID = UUID(), kind: Kind, who: Person, date: Date) {
-        (self.id, self.kind, self.who, self.date) = (id, kind, who, date)
+    init(id: UUID = UUID(), kind: Kind, who: Person, date: Date, egg: Int? = nil) {
+        (self.id, self.kind, self.who, self.date, self.egg) = (id, kind, who, date, egg)
     }
 
     init(from decoder: any Decoder) throws {
@@ -21,6 +24,7 @@ nonisolated struct PetEvent: Codable, Equatable, Sendable {
         kind = try values.decode(Kind.self, forKey: .kind)
         who = try values.decode(Person.self, forKey: .who)
         date = try values.decode(Date.self, forKey: .date)
+        egg = try values.decodeIfPresent(Int.self, forKey: .egg)
     }
 }
 
@@ -66,10 +70,10 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
 
     // MARK: Remembering
 
-    /// Adds an event. Stroking or warming again and again within ten minutes counts once.
-    mutating func remember(_ kind: PetEvent.Kind, by who: Person, at date: Date) {
-        if kind == .stroked || kind == .warmed, let last = events.last(where: { $0.kind == kind && $0.who == who }), date.timeIntervalSince(last.date) < 600 { return }
-        events.append(PetEvent(kind: kind, who: who, date: date))
+    /// Adds an event. Stroking again and again within ten minutes counts once.
+    mutating func remember(_ kind: PetEvent.Kind, by who: Person, at date: Date, egg: Int? = nil) {
+        if kind == .stroked, let last = events.last(where: { $0.kind == kind && $0.who == who }), date.timeIntervalSince(last.date) < 600 { return }
+        events.append(PetEvent(kind: kind, who: who, date: date, egg: egg))
         events.sort { $0.date < $1.date }
     }
 
@@ -130,16 +134,14 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
 
     // MARK: Growing up
 
-    /// The egg cracks on the third day, once you have both warmed it. It waits as long as that takes.
+    /// The egg you agreed on.
+    var egg: Int? { events.first { $0.kind == .chosen }?.egg }
+
     func life(at date: Date) -> Life {
         let past = events.prefix { $0.date <= date }
         guard let laid = past.firstIndex(where: { $0.kind == .paired }) else { return .grown }
         let since = past[laid...]
-        guard let hatched = since.firstIndex(where: { $0.kind == .hatched }) else {
-            let warmed = Set(since.lazy.filter { $0.kind == .warmed }.map(\.who))
-            if warmed.count == 2, date.timeIntervalSince(past[laid].date) >= 48 * Self.hour { return .egg(.cracked) }
-            return .egg(warmed.isEmpty ? .new : .warm)
-        }
+        guard let hatched = since.firstIndex(where: { $0.kind == .hatched }) else { return .egg(since.first { $0.kind == .chosen }?.egg) }
         // Time alone is not enough: you must also have done some of the same things.
         guard date.timeIntervalSince(past[hatched].date) >= 14 * 24 * Self.hour else { return .baby }
         func care(by who: Person) -> Set<PetEvent.Kind> { Set(since[hatched...].lazy.filter { $0.who == who && $0.kind.isCare }.map(\.kind)) }
@@ -199,7 +201,7 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
     // MARK: Feeling
 
     func feeling(at now: Date, bedtime: Bool) -> Feeling {
-        if case .egg(let egg) = life(at: now) { return Feeling(mood: .calm, line: egg.line) }
+        if life(at: now).isEgg { return Feeling(mood: .calm, line: "The egg waits for you *both.*") }
         if isAsleep(at: now, bedtime: bedtime) {
             return Feeling(mood: .sleeping, line: bedtime ? Mood.sleeping.reason : "*Worn out* from all that yarn. A short nap.")
         }
@@ -214,7 +216,7 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
             case .played: Feeling(mood: .happy, line: "Miso is *thinking* about that yarn.")
             case .stroked: Feeling(mood: .happy, line: Mood.happy.reason)
             case .hatched: Feeling(mood: .curious, line: "*Everything* is new today.")
-            case .paired, .warmed: Feeling(mood: .calm, line: calmLine)
+            case .paired, .chosen, .warmed: Feeling(mood: .calm, line: calmLine)
             }
         }
         // A playful cat gets restless sooner.

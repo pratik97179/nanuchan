@@ -27,7 +27,7 @@ struct GardenScene {
 
     func draw(in context: GraphicsContext) {
         let light = LastDay(now: date).daylight(at: model.position)
-        draw(.garden, in: Stage.bounds, light: light, context: context)
+        pictures.draw(.garden, in: Stage.bounds, light: light, context: context)
         if model.tracesShown { context.fill(Path(Stage.bounds), with: .color(.black.opacity(0.38))) }
 
         // Miso and what lies on the floor sit a little deeper in the room.
@@ -38,35 +38,16 @@ struct GardenScene {
         drawShade(CGRect(x: 352, y: 318, width: 150, height: 34), in: floor)
         if !model.life.current.isEgg {
             drawShade(CGRect(x: 285, y: 327, width: 66, height: 18), in: floor)
-            draw(.bowl, in: CGRect(x: 284, y: 297, width: 68, height: 46), light: light, context: floor)
+            pictures.draw(.bowl, in: CGRect(x: 284, y: 297, width: 68, height: 46), light: light, context: floor)
         }
-        draw(.food, in: CGRect(x: 289, y: 293, width: 60, height: 29), light: light, opacity: presence(model.foodShown), context: floor)
-        draw(.letter, in: CGRect(x: 494, y: 322, width: 74, height: 28), light: light, opacity: model.letterShown ? 1 : 0, context: floor)
+        pictures.draw(.food, in: CGRect(x: 289, y: 293, width: 60, height: 29), light: light, opacity: presence(model.foodShown), context: floor)
+        pictures.draw(.letter, in: CGRect(x: 494, y: 322, width: 74, height: 28), light: light, opacity: model.letterShown ? 1 : 0, context: floor)
         drawYarn(in: floor)
-        if model.life.current.isEgg { drawEgg(light: light, in: floor) } else { drawMiso(light: light, in: floor) }
+        if case .egg(let egg) = model.life.current { drawEgg(egg, light: light, in: floor) } else { drawMiso(light: light, in: floor) }
         drawFlecks(in: floor)
 
         drawComb(in: context)
         drawLights(in: context)
-    }
-
-    /// Draws a thing in the light of the hour: morning first, then dusk and night laid over it.
-    private func draw(_ thing: Pictures.Lit, in box: CGRect, light: Daylight, opacity: Double = 1, context: GraphicsContext) {
-        guard opacity > 0 else { return }
-        var layer = context
-        layer.opacity *= opacity
-        if light.night < 1 {
-            if light.dusk < 1 { layer.draw(pictures[thing, .morning], in: box) }
-            if light.dusk > 0 {
-                var dusk = layer
-                dusk.opacity *= light.dusk
-                dusk.draw(pictures[thing, .dusk], in: box)
-            }
-        }
-        if light.night > 0 {
-            layer.opacity *= light.night
-            layer.draw(pictures[thing, .night], in: box)
-        }
     }
 
     private static let shade = Gradient(stops: [
@@ -87,7 +68,7 @@ struct GardenScene {
 
     private func drawMiso(light: Daylight, in context: GraphicsContext) {
         let run = model.life.current == .baby ? model.ranIn.map { progress(since: $0, over: 2.4) } ?? 1 : 1
-        guard let figure = miso[run < 1 ? "baby-walking" : model.figure] else { return }
+        guard let figure = (run < 1 ? "baby-walking" : model.figure).flatMap({ miso[$0] }) else { return }
         var layer = context
         layer.translateBy(x: -190 * (1 - run), y: 0)
         if light.night > 0.01 { layer.addFilter(.colorMultiply(Color(white: 1 - 0.2 * light.night))) }
@@ -108,44 +89,17 @@ struct GardenScene {
         }
     }
 
-    private static let basket = CGRect(x: -205, y: -196, width: 410, height: 252)
-    /// The part of the basket in front of the egg.
-    private static let basketFront = Path(vector: "M-210 -128C-176 -66 -92 -46 0 -46C92 -46 176 -66 210 -128L210 70L-210 70Z") ?? Path()
-
-    private func drawEgg(light: Daylight, in context: GraphicsContext) {
-        guard let figure = miso[model.figure] else { return }
+    /// The egg as it lay in its basket on the day you look back at.
+    private func drawEgg(_ egg: Int?, light: Daylight, in context: GraphicsContext) {
         var layer = context
         layer.translateBy(x: 424, y: 327.75)
         layer.scaleBy(x: 0.41277, y: 0.41277)
-        let warmth = switch model.life.current {
-        case .egg(.new): 0.0
-        case .egg(.warm): 0.45
-        default: 0.6
+        if light.night > 0.01 { layer.addFilter(.colorMultiply(Color(white: 1 - 0.4 * light.night))) }
+        if let egg, pictures.nests.indices.contains(egg) {
+            layer.draw(pictures.nests[egg], in: CGRect(x: -209.7, y: -274.2, width: 419.4, height: 338.7))
+        } else {
+            layer.draw(pictures[.basket], in: CGRect(x: -205, y: -196, width: 410, height: 252))
         }
-        let held = presence(model.holding), glow = max(warmth, held * 0.75) * (0.85 + 0.15 * sin(time * 2))
-        if glow > 0 {
-            let radius = 300 + 50 * held, light = Color(hex: "#FFD9A0")
-            layer.fill(Path(ellipseIn: CGRect(x: -radius, y: -170 - radius, width: radius * 2, height: radius * 2)),
-                       with: .radialGradient(Gradient(colors: [light.opacity(glow), light.opacity(0)]), center: CGPoint(x: 0, y: -170), startRadius: 0, endRadius: radius))
-        }
-        var wicker = layer
-        if light.night > 0.01 { wicker.addFilter(.colorMultiply(Color(white: 1 - 0.4 * light.night))) }
-        wicker.draw(pictures[.basket], in: Self.basket)
-
-        var shell = layer
-        if light.night > 0.01 { shell.addFilter(.colorMultiply(Color(white: 1 - 0.2 * light.night))) }
-        shell.translateBy(x: 0, y: -36)
-        let lean = switch (model.hatching.current, model.life.current) {
-        case (.open, _), (nil, .egg(.new)): 0.0
-        case (.rocking, _): IdleMotion.rock(at: time, every: 0.8)
-        case (nil, .egg(.warm)): IdleMotion.rock(at: time, every: 4.8)
-        default: IdleMotion.rock(at: time, every: 2.2)
-        }
-        shell.rotate(by: .degrees(lean))
-        shell.drawLayer { inner in figure.draw(in: inner) { IdleMotion.pose(of: $0, at: time, gaze: .zero, attention: 0) } }
-
-        wicker.clip(to: Self.basketFront)
-        wicker.draw(pictures[.basket], in: Self.basket)
     }
 
     /// How much Miso and your light follow the finger, from 0 to 1.
@@ -232,11 +186,10 @@ struct GardenScene {
         let yours = CGPoint(x: idle.x + (finger.x - idle.x) * attention, y: idle.y + (finger.y - 14 - idle.y) * attention)
         drawLight(.coral, at: yours, in: context)
         guard model.partnerHere else { return }
-        let rest = CGPoint(x: 548 + sin(time / 1.5 + 2) * 13, y: 196 + sin(time / 1.25) * 10), touch = model.partnerTouch
-        func place(_ point: CGPoint?) -> CGPoint { point.map { CGPoint(x: $0.x, y: $0.y - 14) } ?? rest }
-        // Touches arrive about ten times a second, so the light glides from one to the next.
-        let from = place(touch.previous), to = place(touch.current), p = progress(since: touch.date, over: touch.previous == nil || touch.current == nil ? 0.3 : 0.12)
-        drawLight(.aqua, at: CGPoint(x: from.x + (to.x - from.x) * p, y: from.y + (to.y - from.y) * p), in: context)
+        let rest = CGPoint(x: 548 + sin(time / 1.5 + 2) * 13, y: 196 + sin(time / 1.25) * 10 + 14)
+        // Both lights float a little above the finger.
+        let partners = model.partnerLight.place(at: date, resting: rest)
+        drawLight(.aqua, at: CGPoint(x: partners.x, y: partners.y - 14), in: context)
     }
 
     private func drawLight(_ color: Color, at point: CGPoint, in context: GraphicsContext) {

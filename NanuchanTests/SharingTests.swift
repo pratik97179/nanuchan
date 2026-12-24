@@ -71,6 +71,12 @@ struct SharingTests {
         #expect(pet.undelivered.count == 1)
     }
 
+    @Test func theChosenEggReachesTheOtherPhone() {
+        var yours = Pet()
+        yours.remember(.chosen, by: .you, at: start, egg: 5)
+        #expect(read(send(yours, from: "ann"), on: "ben").first?.egg == 5)
+    }
+
     @Test func unknownEventsAreSkipped() throws {
         let later = try JSONDecoder().decode(SharedEvent.self, from: Data(#"{"kind":"flown","who":"b","at":1}"#.utf8))
         #expect(later.event(id: UUID().uuidString, on: "a") == nil)
@@ -110,7 +116,7 @@ struct SharingTests {
         model.share()
         #expect(model.note == nil && !model.noteWaiting.current && !model.partnerHere)
         #expect(model.isShared && model.traces.isEmpty)
-        #expect(model.life.current == .egg(.new) && model.undelivered.map(\.kind) == [.paired])
+        #expect(model.life.current == .egg(nil) && model.arrival == .choosing && model.undelivered.map(\.kind) == [.paired])
 
         model.receive([PetEvent(kind: .fed, who: .partner, date: noon)], live: true)
         #expect(model.caption.unmarked == "Your partner filled the bowl.")

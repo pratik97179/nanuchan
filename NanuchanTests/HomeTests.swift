@@ -19,7 +19,7 @@ struct HomeTests {
         _ = try Pictures()
         let miso = try Figure.load("Miso")
         let moods = Mood.allCases.map(\.rawValue)
-        #expect(Set(miso.keys) == Set(moods + moods.map { "baby-\($0)" } + ["baby-playing", "baby-walking", "egg-whole", "egg-cracked", "egg-open"]))
+        #expect(Set(miso.keys) == Set(moods + moods.map { "baby-\($0)" } + ["baby-playing", "baby-walking"]))
     }
 
     @Test(arguments: [(9, 0.0, 0.0), (19, 0, 1), (23, 1, 1), (2, 1, 0)] as [(Double, Double, Double)])

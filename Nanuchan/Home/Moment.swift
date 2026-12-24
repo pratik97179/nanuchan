@@ -21,7 +21,8 @@ extension Moment {
         case .groomed: (.happy, "\(who) *combed* Miso until it shone.")
         case .played: (.curious, "\(who) and Miso chased the *yarn.*")
         case .stroked: (.happy, "\(who) *stroked* Miso.")
-        case .paired: (.calm, "An egg *appeared* in the basket.")
+        case .paired: (.calm, "You found *each other.*")
+        case .chosen: (.calm, "You *chose* this egg together.")
         case .warmed: (.calm, "\(who) *warmed* the egg.")
         case .hatched: (.happy, "The egg *opened.* You were both there.")
         }
@@ -46,8 +47,7 @@ extension Trace {
         case .bathed: (578.0, 222.0, "Bathed Miso")
         case .groomed: (270.0, 222.0, "Combed Miso")
         case .played: (578.0, 150.0, "Rolled the yarn")
-        case .warmed: (424.0, 150.0, "Warmed the egg")
-        case .paired, .hatched: nil
+        case .paired, .chosen, .warmed, .hatched: nil
         }
         guard let mark else { return nil }
         self.init(x: mark.x, y: mark.y, words: "\(mark.words), \(event.date.formatted(.dateTime.hour()).lowercased())")

@@ -12,20 +12,15 @@ struct LifeTests {
         return pet
     }
 
-    @Test func theEggCracksOnceBothHaveWarmedIt() {
+    @Test func anEggIsChosenAndThenHatches() {
         var pet = pet((.fed, .you, -5), (.paired, .you, 0))
         #expect(pet.life(at: hours(-1)) == .grown)
-        #expect(pet.life(at: hours(100)) == .egg(.new))
-        pet.remember(.warmed, by: .you, at: hours(100))
-        #expect(pet.life(at: hours(101)) == .egg(.warm))
-        pet.remember(.warmed, by: .partner, at: hours(102))
-        #expect(pet.life(at: hours(103)) == .egg(.cracked))
-    }
-
-    @Test func theEggNeedsThreeDays() {
-        let pet = pet((.paired, .you, 0), (.warmed, .you, 1), (.warmed, .partner, 1))
-        #expect(pet.life(at: hours(47)) == .egg(.warm))
-        #expect(pet.life(at: hours(49)) == .egg(.cracked))
+        #expect(pet.life(at: hours(1)) == .egg(nil))
+        pet.remember(.chosen, by: .partner, at: hours(2), egg: 4)
+        #expect(pet.life(at: hours(3)) == .egg(4))
+        pet.remember(.hatched, by: .you, at: hours(3))
+        #expect(pet.life(at: hours(2.5)) == .egg(4))
+        #expect(pet.life(at: hours(3)) == .baby)
     }
 
     @Test func growingUpTakesTimeAndSharedCare() {
@@ -38,61 +33,106 @@ struct LifeTests {
         #expect(pet.hasJustGrown(at: hours(51 + weeks)))
     }
 
-    /// A home with an egg that is ready to open.
-    @MainActor private func readyHome(_ more: [PetEvent] = []) -> HomeModel {
+    private let onTheEgg = CGPoint(x: 422, y: 241)
+
+    @MainActor private func home(_ events: [PetEvent], shared: Bool = true) -> HomeModel {
         let store = PetStore(file: URL.temporaryDirectory.appending(path: "\(UUID()).json"))
-        var pet = pet((.paired, .you, 0), (.warmed, .you, 1), (.warmed, .partner, 1))
-        pet.receive(more)
+        var pet = Pet()
+        pet.receive(events)
+        pet.isShared = shared
         store.save(pet)
-        let date = hours(50)
+        let date = hours(3)
         return HomeModel(store: store, now: { date }, pause: { _ in })
     }
 
-    @Test @MainActor func onlyBothTogetherOpenTheEgg() async {
-        let model = readyHome()
-        model.hold(true)
-        #expect(model.hold == .you)
-        await model.warm()
-        #expect(!model.mustHatch)
+    private var paired: PetEvent { PetEvent(kind: .paired, who: .you, date: hours(0)) }
+    private var chosen: PetEvent { PetEvent(kind: .chosen, who: .partner, date: hours(1), egg: 4) }
 
+    @Test @MainActor func gettingStartedComesFirst() {
+        #expect(home([PetEvent(kind: .fed, who: .you, date: hours(-5))], shared: false).arrival == .start)
+        #expect(home([paired]).arrival == .choosing)
+        #expect(home([paired, chosen]).arrival == .egg(4))
+    }
+
+    @Test @MainActor func theEggIsYoursOnceBothLikeTheSameOne() {
+        let model = home([paired])
+        model.receive(EggChoice(egg: 4, yours: 4, partners: nil))
+        #expect(model.arrival == .choosing)
+        // Your partner liked an egg that has been turned away since.
+        model.receive(EggChoice(egg: 4, yours: 4, partners: 2))
+        #expect(model.arrival == .choosing)
+        model.receive(EggChoice(egg: 4, yours: 4, partners: 4))
+        #expect(model.arrival == .egg(4))
+        #expect(model.undelivered.last?.egg == 4)
+    }
+
+    @Test @MainActor func aChoiceSeenOnlyByYourPartnerCounts() {
+        let model = home([paired])
+        model.receive([chosen], live: true)
+        #expect(model.arrival == .egg(4))
+    }
+
+    @Test @MainActor func onlyBothTogetherOpenTheEgg() {
+        let model = home([paired, chosen])
+        model.hold(true)
+        #expect(model.struck == nil)
         model.partner(touches: CGPoint(x: 10, y: 10))
-        #expect(model.hold == .you)
-        model.partner(touches: CGPoint(x: 424, y: 220))
-        #expect(model.hold == .both)
-        await model.warm()
-        #expect(model.mustHatch)
-        #expect(model.life.current == .egg(.cracked))
-        await model.hatch()
-        #expect(!model.mustHatch)
-        #expect(model.life.current == .baby)
-    }
-
-    @Test @MainActor func lettingGoStopsTheWarming() async {
-        let store = PetStore(file: URL.temporaryDirectory.appending(path: "\(UUID()).json"))
-        store.save(pet((.paired, .you, 0)))
-        let date = hours(1)
-        var letGo: () -> Void = {}
-        let model = HomeModel(store: store, now: { date }, pause: { _ in letGo() })
-        letGo = { model.hold(false) }
+        #expect(model.struck == nil)
+        model.hold(false)
+        model.partner(touches: onTheEgg)
+        #expect(model.struck == nil)
         model.hold(true)
-        await model.warm()
-        #expect(model.undelivered.map(\.kind) == [.paired])
+        #expect(model.struck != nil)
+        #expect(model.undelivered.map(\.kind) == [.hatched])
+        #expect(model.arrival == .egg(4))
+        model.finishHatching()
+        #expect(model.arrival == nil && model.life.current == .baby)
+        #expect(model.caption.unmarked == "Hello, little one.")
     }
 
-    @Test @MainActor func aMissedHatchingIsShownOnce() async {
-        let model = readyHome([PetEvent(kind: .hatched, who: .partner, date: hours(49))])
-        #expect(model.life.current == .egg(.cracked))
-        #expect(model.mustHatch)
-        await model.hatch()
-        #expect(!model.mustHatch)
-        #expect(model.life.current == .baby)
+    @Test @MainActor func yourPartnersPhoneMaySeeItOpenFirst() {
+        let model = home([paired, chosen])
+        model.receive([PetEvent(kind: .hatched, who: .partner, date: hours(3))], live: true)
+        #expect(model.struck != nil && model.arrival == .egg(4))
     }
 
-    @Test(arguments: Care.allCases) @MainActor func theEggWantsNoCare(care: Care) async {
-        let model = readyHome()
-        await model.use(care)
-        model.stroke()
-        #expect(!model.undelivered.contains { $0.kind.isCare })
-        #expect(model.life.current == .egg(.cracked))
+    @Test @MainActor func signingInAgainLeadsBackToTheHouse() {
+        let model = home([], shared: false)
+        #expect(model.arrival == .start)
+        model.receive([paired, chosen, PetEvent(kind: .hatched, who: .partner, date: hours(2))], live: false)
+        model.share()
+        #expect(model.struck != nil && model.undelivered.isEmpty)
+        model.finishHatching()
+        #expect(model.arrival == nil)
+    }
+
+    @Test @MainActor func aMissedHatchingIsShownOnce() {
+        let model = home([paired, chosen, PetEvent(kind: .hatched, who: .partner, date: hours(2))])
+        #expect(model.arrival == .egg(4) && model.struck != nil)
+        model.finishHatching()
+        #expect(model.arrival == nil)
+        model.arrive()
+        #expect(model.arrival == nil)
+    }
+
+    @Test @MainActor func theEggDrawingLoads() throws {
+        let shapes = try EggRenderer().shapes
+        #expect(shapes.names.count == 7 && shapes.marks.count == 7)
+        #expect(shapes.wrap(-1) == 6 && shapes.wrap(7) == 0)
+        #expect(EggShapes.turn(from: 0, to: 6, count: 7) == -1)
+        #expect(EggShapes.turn(from: 13, to: 1, count: 7) == 2)
+    }
+
+    @Test func theShellLeavesOnlyTheCupAndTheCap() throws {
+        var shell = ShellBreak(try EggShapes.load())
+        shell.advance(to: 0.5)
+        #expect(!shell.bits.contains { $0.isLoose && $0.kind != nil })
+        shell.advance(to: 1.5)
+        #expect(shell.bits.contains { $0.isLoose && $0.kind == .chip })
+        #expect(!shell.bits.contains { $0.isLoose && $0.kind == .plate })
+        shell.advance(to: 6)
+        #expect(Set(shell.bits.filter { !$0.isLoose }.map(\.kind)) == [.cup, .cap])
+        #expect(shell.bits.allSatisfy { $0.height < 1 })
+        #expect(ShellBreak.cracks(at: -1) == 0 && ShellBreak.cracks(at: 1.95) == 1)
     }
 }

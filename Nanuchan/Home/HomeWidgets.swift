@@ -4,6 +4,7 @@ import SwiftUI
 struct MoodSlot: View {
     let model: HomeModel
     let miso: [String: Figure]
+    let pictures: Pictures
     let stage: Stage
     let still: Bool
 
@@ -13,18 +14,21 @@ struct MoodSlot: View {
             VStack(alignment: .leading, spacing: 8 * s) {
                 TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { timeline in
                     Canvas { context, _ in
-                        guard let figure = miso[model.figure] else { return }
                         context.scaleBy(x: s, y: s)
+                        if case .egg(let egg) = model.life.current {
+                            guard let egg, pictures.nests.indices.contains(egg) else { return context.draw(pictures[.basket], in: CGRect(x: -34, y: -3, width: 126, height: 77)) }
+                            return context.draw(pictures.nests[egg], in: CGRect(x: -36, y: -22, width: 130, height: 105))
+                        }
+                        guard let figure = model.figure.flatMap({ miso[$0] }) else { return }
                         context.translateBy(x: -3 + 104 * 0.3077, y: -0.5 + 332 * 0.3077)
                         context.scaleBy(x: 0.3077, y: 0.3077)
                         // Brings the eyes to where the grown cat has them. Asleep, the head lies lower and to the side.
                         let shift: (x: Double, y: Double) = switch (model.life.current, model.mood.current) {
-                        case (.egg, _): (x: 0.0, y: -139.0)
-                        case (.baby, _) where model.figure == "baby-playing": (x: -48, y: -191)
+                        case (.baby, _) where model.figure == "baby-playing": (x: -48.0, y: -191.0)
                         case (.baby, .sleeping): (x: 52, y: -194)
                         case (.baby, _): (x: 0, y: -158)
                         case (.grown, .sleeping): (x: 70, y: -197)
-                        case (.grown, _): (x: 0, y: 0)
+                        case (.grown, _), (.egg, _): (x: 0, y: 0)
                         }
                         context.translateBy(x: shift.x, y: shift.y)
                         let time = still ? 0 : timeline.date.timeIntervalSinceReferenceDate

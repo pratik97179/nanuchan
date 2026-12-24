@@ -27,15 +27,18 @@ final class SharedHome {
         /// Live means it happened after this phone opened the home.
         case care([PetEvent], live: Bool), notes([Note], live: Bool)
         case here(Bool), touch(CGPoint?)
+        case choice(EggChoice)
     }
 
     /// Whether the shared history has been read and is being followed.
     private(set) var isOpen = false
+    private(set) var isSignedIn = false
 
     @ObservationIgnored private var tell: (News) -> Void = { _ in }
     @ObservationIgnored private var isHere = false
     @ObservationIgnored private var isPartnerHere = false
     @ObservationIgnored private var lastTouch = Date.distantPast
+    @ObservationIgnored private var nextTouch: Task<Void, Never>?
     @ObservationIgnored private var couple: String?
     @ObservationIgnored private var sending: Set<UUID> = []
     private static let log = Logger(subsystem: "com.pratik97179.nanuchan", category: "sharing")
@@ -44,13 +47,21 @@ final class SharedHome {
     func start(tell: @escaping (News) -> Void) {
         self.tell = tell
         guard Self.configure(), let account = Auth.auth().currentUser?.uid else { return }
+        isSignedIn = true
         follow(account)
     }
 
     // MARK: Pairing
 
+    /// Goes straight to the shared home if your account already has one with your partner in it.
+    func enter() async throws {
+        let account = try await signIn()
+        if let own = try await home(of: account), await members(of: own) == 2 { follow(account) }
+    }
+
     /// Makes a code for your partner, and a shared home if you have none yet. Nil if your partner is already in.
-    func invite() async throws -> InviteCode? {
+    /// Choosing together starts from the egg you liked.
+    func invite(liking egg: Int) async throws -> InviteCode? {
         let account = try await signIn(), root = Database.database().reference()
         let couple: String
         if let own = try await home(of: account), let members = await members(of: own) {
@@ -63,6 +74,7 @@ final class SharedHome {
             try await root.child("users/\(account)/couple").setValue(couple)
             follow(account)
         }
+        try await root.child("couples/\(couple)/choosing/turn").setValue(["egg": egg, "who": account] as [String: Any])
         let code = InviteCode.random()
         try await root.child("invites/\(code.text)").setValue(["couple": couple, "created": ServerValue.timestamp()] as [String: Any])
         return code
@@ -113,7 +125,28 @@ final class SharedHome {
         let google = try await GIDSignIn.sharedInstance.signIn(withPresenting: screen).user
         guard let token = google.idToken?.tokenString else { throw Problem.unavailable }
         let credential = GoogleAuthProvider.credential(withIDToken: token, accessToken: google.accessToken.tokenString)
-        return try await Auth.auth().signIn(with: credential).user.uid
+        let account = try await Auth.auth().signIn(with: credential).user.uid
+        isSignedIn = true
+        return account
+    }
+
+    /// Leaves the account but not the home: signing in again leads straight back. Returns whether it worked.
+    func logOut() -> Bool {
+        // Your partner sees you go, which only the account itself may tell them.
+        nextTouch?.cancel()
+        mine("touch")?.removeValue()
+        mine("here")?.removeValue()
+        do { try Auth.auth().signOut() } catch {
+            Self.log.error("Could not log out: \(error)")
+            announce()
+            return false
+        }
+        GIDSignIn.sharedInstance.signOut()
+        if let couple { close(couple) }
+        couple = nil
+        isPartnerHere = false
+        isSignedIn = false
+        return true
     }
 
     /// Coming back from Google's page.
@@ -147,7 +180,8 @@ final class SharedHome {
         Database.database().reference().child("users/\(account)/couple").observeSingleEvent(of: .value) { [weak self] snapshot in
             let couple = snapshot.value as? String
             MainActor.assumeIsolated {
-                guard let self, let couple, couple != self.couple else { return }
+                // The answer may come after you logged out.
+                guard let self, let couple, couple != self.couple, Auth.auth().currentUser?.uid == account else { return }
                 if let old = self.couple { self.close(old) }
                 self.couple = couple
                 self.open(couple, as: account)
@@ -157,7 +191,7 @@ final class SharedHome {
 
     private func close(_ couple: String) {
         let home = Database.database().reference().child("couples/\(couple)")
-        for name in ["events", "notes", "here", "touch", "members"] { home.child(name).removeAllObservers() }
+        for name in ["events", "notes", "here", "touch", "members", "choosing"] { home.child(name).removeAllObservers() }
         Database.database().reference(withPath: ".info/connected").removeAllObservers()
         sending = []
         isOpen = false
@@ -195,6 +229,10 @@ final class SharedHome {
             let count = snapshot.childrenCount
             MainActor.assumeIsolated { if count == 2 { self?.tell(.together) } }
         }
+        home.child("choosing").observe(.value) { [weak self] snapshot in
+            let choice = Self.choice(snapshot, on: account)
+            MainActor.assumeIsolated { self?.tell(.choice(choice)) }
+        }
         home.child("here").observe(.value) { [weak self] snapshot in
             let here = snapshot.children.contains { ($0 as? DataSnapshot)?.key != account }
             MainActor.assumeIsolated { self?.partner(isHere: here) }
@@ -216,6 +254,30 @@ final class SharedHome {
         tell(.here(isHere))
     }
 
+    // MARK: Choosing an egg
+
+    /// Turns the row of eggs on both phones. What you liked before no longer counts.
+    func turn(to egg: Int) {
+        guard let couple, let account = Auth.auth().currentUser?.uid else { return }
+        like(nil)
+        Database.database().reference().child("couples/\(couple)/choosing/turn").setValue(["egg": egg, "who": account] as [String: Any])
+    }
+
+    func like(_ egg: Int?) {
+        guard let couple, let account = Auth.auth().currentUser?.uid else { return }
+        Database.database().reference().child("couples/\(couple)/choosing/likes/\(account)").setValue(egg)
+    }
+
+    nonisolated private static func choice(_ snapshot: DataSnapshot, on account: String) -> EggChoice {
+        let turn = snapshot.childSnapshot(forPath: "turn"), likes = snapshot.childSnapshot(forPath: "likes").value as? [String: Int] ?? [:]
+        var choice = EggChoice()
+        if let egg = turn.childSnapshot(forPath: "egg").value as? Int { choice.egg = egg }
+        choice.turnedByPartner = (turn.childSnapshot(forPath: "who").value as? String).map { $0 != account } ?? false
+        choice.yours = likes[account]
+        choice.partners = likes.first { $0.key != account }?.value
+        return choice
+    }
+
     // MARK: Being here
 
     /// Shows your partner that you are looking at Miso.
@@ -232,16 +294,27 @@ final class SharedHome {
 
     /// Where your finger is, or nil once it is lifted. Sent only while your partner can see it.
     func touch(_ point: CGPoint?) {
+        nextTouch?.cancel()
         guard isPartnerHere, let place = mine("touch") else { return }
         guard let point else {
             lastTouch = .distantPast
             place.removeValue()
             return
         }
-        guard Date.now.timeIntervalSince(lastTouch) > 0.1 else { return }
-        lastTouch = .now
-        place.setValue(["x": point.x.rounded(), "y": point.y.rounded()])
+        let wait = Self.touchGap - Date.now.timeIntervalSince(lastTouch)
+        guard wait > 0 else {
+            lastTouch = .now
+            place.setValue(["x": point.x.rounded(), "y": point.y.rounded()])
+            return
+        }
+        // Too soon after the last one, but a finger that stops here says nothing more.
+        nextTouch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled { self?.touch(point) }
+        }
     }
+    /// Seconds between two touches sent.
+    private static let touchGap = 0.05
 
     private func announce() {
         guard isHere, let here = mine("here"), let touch = mine("touch") else { return }
@@ -263,7 +336,9 @@ final class SharedHome {
         guard let account = Auth.auth().currentUser?.uid else { return }
         for event in events {
             let shared = SharedEvent(event, by: account)
-            deliver(event.id, to: "events", ["kind": shared.kind, "who": shared.who, "at": shared.at], accepted: .care([event], live: false))
+            var value: [String: Any] = ["kind": shared.kind, "who": shared.who, "at": shared.at]
+            value["egg"] = shared.egg
+            deliver(event.id, to: "events", value, accepted: .care([event], live: false))
         }
         for note in notes {
             let shared = SharedNote(note, by: account)

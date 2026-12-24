@@ -72,11 +72,18 @@ nonisolated struct Fleck: Sendable {
     let duration: Double
 }
 
-/// Who is warming the egg right now.
-nonisolated enum Hold { case nobody, you, both }
+/// What comes before the garden house: getting started, choosing an egg, and opening it together.
+nonisolated enum Arrival: Equatable, Sendable { case start, choosing, egg(Int) }
 
-/// The egg rocks, then Miso looks out of it.
-nonisolated enum Hatching: Sendable { case rocking, open }
+/// How far the two of you are with choosing an egg.
+nonisolated struct EggChoice: Equatable, Sendable {
+    /// The egg both phones show.
+    var egg = 1
+    var turnedByPartner = false
+    /// The egg each of you likes.
+    var yours: Int?
+    var partners: Int?
+}
 
 /// What is happening in the garden house, and how Miso answers.
 @Observable
@@ -85,9 +92,11 @@ final class HomeModel {
     private(set) var caption: String
     /// How far Miso had grown at the time on the scroll.
     private(set) var life = Change(Life.grown)
+    private(set) var choice = EggChoice()
     /// Whether you are holding the egg.
-    private(set) var holding = Change(false)
-    private(set) var hatching: Change<Hatching?> = Change(nil)
+    private(set) var isHolding = false
+    /// When the shell is first struck. It opens by itself from there.
+    private(set) var struck: Date?
     /// When the baby last came running to meet you.
     private(set) var ranIn: Date?
     /// Where the scroll stands: 1 is now, 0 is 22 hours ago.
@@ -105,7 +114,7 @@ final class HomeModel {
     private(set) var strokes = 0
     private(set) var knocks = 0
 
-    /// Where a touch reaches Miso, or the egg.
+    /// Where a touch reaches Miso.
     static let misoArea = CGRect(x: 343, y: 122, width: 160, height: 172)
 
     var isNow: Bool { position > 0.985 }
@@ -113,12 +122,12 @@ final class HomeModel {
     /// The note lies on the floor only in the present.
     var letterShown: Bool { noteWaiting.current && isNow }
 
-    var moodWord: String { if case .egg(let egg) = life.current { egg.word } else { mood.current.word } }
+    var moodWord: String { life.current.isEgg ? "Waiting" : mood.current.word }
 
-    /// The name of the drawing for this moment.
-    var figure: String {
+    /// The name of Miso's drawing for this moment. Nil while there is only an egg.
+    var figure: String? {
         switch life.current {
-        case .egg(let egg): hatching.current == .open ? "egg-open" : egg == .cracked ? "egg-cracked" : "egg-whole"
+        case .egg: nil
         case .baby: caring.current == .play && yarnShown.current && mood.current != .happy ? "baby-playing" : "baby-\(mood.current.rawValue)"
         case .grown: mood.current.rawValue
         }
@@ -129,8 +138,8 @@ final class HomeModel {
     var isShared: Bool { pet.isShared }
     /// Whether your partner is looking at Miso right now.
     private(set) var partnerHere = false
-    /// Where your partner touches, or nil.
-    private(set) var partnerTouch = Change<CGPoint?>(nil)
+    /// Follows your partner's finger.
+    private(set) var partnerLight = GuidedLight()
     /// Your partner's note, and the small line below it.
     var note: (text: String, detail: String)? {
         pet.waitingNote.map { ($0.text, $0.date.formatted(.dateTime.weekday(.wide).hour().minute())) }
@@ -197,6 +206,10 @@ final class HomeModel {
             store.save(pet)
             return settle(.happy, "*When* did Miso get so tall?")
         }
+        if pet.missedHatching {
+            struck = now().addingTimeInterval(1.2)
+            return showPresent()
+        }
         if currentLife == .baby, ![.sleeping, .hungry].contains(feeling.mood) { ranIn = now() }
         if let welcome, !currentLife.isEgg, feeling.mood != .sleeping { settle(.happy, welcome) } else { showPresent() }
     }
@@ -206,8 +219,8 @@ final class HomeModel {
         store.save(pet)
     }
 
-    private func remember(_ kind: PetEvent.Kind) {
-        pet.remember(kind, by: .you, at: now())
+    private func remember(_ kind: PetEvent.Kind, egg: Int? = nil) {
+        pet.remember(kind, by: .you, at: now(), egg: egg)
         store.save(pet)
     }
 
@@ -227,6 +240,9 @@ final class HomeModel {
         if pet.last(.paired) == nil { remember(.paired) }
         look(at: 1)
         showPresent()
+        agree()
+        // Back after logging out: the egg may have opened long ago.
+        openEgg()
     }
 
     /// Care from the shared history arrived. Miso answers at once if it happens right now.
@@ -234,7 +250,8 @@ final class HomeModel {
         let known = Set(pet.events.map(\.id))
         pet.receive(events)
         store.save(pet)
-        if live, isNow, caring.current == nil, let event = events.last, !known.contains(event.id), now().timeIntervalSince(event.date) < 60, event.kind.isCare || event.kind == .warmed {
+        openEgg()
+        if live, isNow, caring.current == nil, let event = events.last, !known.contains(event.id), now().timeIntervalSince(event.date) < 60, event.kind.isCare {
             add(.heart(.partner), at: CGPoint(x: 444, y: 168), travel: CGVector(dx: 12, dy: -62), for: 1.5)
             settle(event.kind == .bathed ? .calm : .happy, Moment(event).line)
         } else {
@@ -254,10 +271,13 @@ final class HomeModel {
 
     func partner(isHere: Bool) {
         partnerHere = isHere
-        if !isHere { partnerTouch.set(nil, at: now()) }
+        if !isHere { partnerLight.follow(nil, at: now()) }
     }
 
-    func partner(touches point: CGPoint?) { partnerTouch.set(point, at: now()) }
+    func partner(touches point: CGPoint?) {
+        partnerLight.follow(point, at: now())
+        openEgg()
+    }
 
     // MARK: Looking back
 
@@ -305,7 +325,7 @@ final class HomeModel {
 
     /// Hunger, sleep and restlessness come and go with real time.
     func followClock() {
-        guard isNow, caring.current == nil, hatching.current == nil, hold == .nobody, now() >= answeringUntil,
+        guard isNow, caring.current == nil, now() >= answeringUntil,
               mood.current != feeling.mood || life.current != currentLife else { return }
         showPresent()
     }
@@ -318,57 +338,55 @@ final class HomeModel {
 
     // MARK: The egg
 
-    private var currentLife: Life { pet.missedHatching ? .egg(.cracked) : pet.life(at: now()) }
+    private var currentLife: Life { pet.life(at: now()) }
     private func updateLife() { life.set(isNow ? currentLife : pet.life(at: day.date(at: position)), at: now()) }
 
-    var hold: Hold {
-        guard isNow, life.current.isEgg, hatching.current == nil, holding.current else { return .nobody }
-        return partnerTouch.current.map(Self.misoArea.contains) == true ? .both : .you
+    /// Nil once Miso is out of the shell and you have seen it happen.
+    var arrival: Arrival? {
+        guard pet.isShared else { return .start }
+        guard pet.last(.hatched) == nil || pet.missedHatching else { return nil }
+        return pet.egg.map(Arrival.egg) ?? (pet.missedHatching ? .egg(choice.egg) : .choosing)
     }
 
-    /// A finger came down on the egg, or left it.
+    func receive(_ choice: EggChoice) {
+        self.choice = choice
+        agree()
+    }
+
+    /// The egg is yours as soon as both of you like the one in front of you.
+    private func agree() {
+        guard arrival == .choosing, choice.yours == choice.egg, choice.partners == choice.egg else { return }
+        remember(.chosen, egg: choice.egg)
+    }
+
+    static func isOnEgg(_ point: CGPoint) -> Bool { hypot(point.x - 422, (point.y - 241) * 0.9) < 106 }
+
+    /// Your finger came down on the egg, or left it.
     func hold(_ isHolding: Bool) {
-        guard isHolding != holding.current else { return }
-        if isHolding, life.current.isEgg { look(at: 1) }
-        holding.set(isHolding, at: now())
-        if !isHolding, life.current.isEgg, hatching.current == nil, now() >= answeringUntil { showPresent() }
+        self.isHolding = isHolding
+        openEgg()
     }
 
-    /// Warms the egg for as long as `hold` stays the same. Cancelled when it changes.
-    func warm() async {
-        let hold = hold
-        guard hold != .nobody else { return }
-        let opens = hold == .both && life.current == .egg(.cracked)
-        answeringUntil = .distantPast
-        caption = opens ? "*Don't let go.*" : hold == .both ? "It feels you *both.*" : "Keep *holding.*"
-        await pause(opens ? 4 : 2.5)
-        guard !Task.isCancelled, self.hold == hold else { return }
-        strokes += 1
-        remember(opens ? .hatched : .warmed)
-        addHearts()
-        guard !opens else { return }
-        updateLife()
-        answeringUntil = now().addingTimeInterval(20)
-        caption = life.current == .egg(.cracked) ? "It is *ready.* Now it needs both of you at once." : "*Warm.* Something moved in there."
+    /// The shell breaks the first time you both touch it together, or when your partner's phone has seen that happen.
+    private func openEgg() {
+        guard struck == nil, case .egg = arrival else { return }
+        if !pet.missedHatching {
+            guard isHolding, partnerLight.finger.map(Self.isOnEgg) == true else { return }
+            remember(.hatched)
+        }
+        struck = now().addingTimeInterval(0.12)
     }
 
-    /// The egg has opened and you have not seen it yet, because it happened just now or while you were gone.
-    var mustHatch: Bool { pet.missedHatching && isNow && caring.current == nil }
+    /// For the knocks you feel while the shell breaks.
+    func knock() { knocks += 1 }
 
-    func hatch() async {
-        guard hatching.current == nil, pet.missedHatching else { return }
-        updateLife()
-        tracesShown = false
-        hatching.set(.rocking, at: now())
-        caption = "It is *moving.*"
-        await pause(2.4)
-        hatching.set(.open, at: now())
-        knocks += 1
-        caption = "*Somebody* is looking at you."
-        await pause(4)
+    /// The shell is open and you have met. The garden house comes next.
+    func finishHatching() {
+        guard pet.missedHatching else { return }
         pet.watchedHatching()
         store.save(pet)
-        hatching.set(nil, at: now())
+        isHolding = false
+        look(at: 1)
         updateLife()
         addHearts()
         settle(.happy, "*Hello,* little one.")
@@ -377,7 +395,7 @@ final class HomeModel {
     // MARK: Touching Miso
 
     func stroke() {
-        guard caring.current == nil, !life.current.isEgg else { return }
+        guard caring.current == nil, !currentLife.isEgg else { return }
         let woke = wake()
         strokes += 1
         remember(.stroked)
@@ -386,7 +404,7 @@ final class HomeModel {
     }
 
     func touch() {
-        guard caring.current == nil, !life.current.isEgg else { return }
+        guard caring.current == nil, !currentLife.isEgg else { return }
         if wake() {
             show(feeling.mood)
             caption = "Miso blinks awake. *Oh,* it's you."
@@ -411,7 +429,7 @@ final class HomeModel {
     // MARK: Care
 
     func pickUp() {
-        guard caring.current == nil, !refusesCare() else { return }
+        guard caring.current == nil else { return }
         wake()
         show(.curious)
         caption = "*Drop it* on Miso."
@@ -423,18 +441,8 @@ final class HomeModel {
         caption = "Back where it lives."
     }
 
-    /// An egg wants nothing but warmth.
-    private func refusesCare() -> Bool {
-        guard currentLife.isEgg else { return false }
-        guard hatching.current == nil else { return true }
-        look(at: 1)
-        answeringUntil = now().addingTimeInterval(20)
-        caption = "The egg only needs *warmth.*"
-        return true
-    }
-
     func use(_ care: Care) async {
-        guard caring.current == nil, !refusesCare() else { return }
+        guard caring.current == nil else { return }
         tracesShown = false
         let slept = wake()
         ranIn = nil
@@ -566,7 +574,7 @@ final class HomeModel {
     private func addHearts() {
         add(.heart(.you), at: CGPoint(x: 400, y: 168), travel: CGVector(dx: -12, dy: -62), for: 1.5)
         // Your partner's heart joins when you are both touching Miso.
-        guard partnerTouch.current != nil else { return }
+        guard partnerLight.finger != nil else { return }
         add(.heart(.partner), at: CGPoint(x: 444, y: 168), travel: CGVector(dx: 12, dy: -62), after: 0.14, for: 1.5)
     }
 }
