@@ -176,3 +176,33 @@ test("each person shows only their own presence and touch", async () => {
   await allowed(remove("ann", `couples/${couple}/here/ann`));
   await allowed(remove("ann", `couples/${couple}/touch/ann`));
 });
+
+test("both people turn the eggs, and each likes only for themselves", async () => {
+  await pair();
+  const choosing = `couples/${couple}/choosing`;
+  await allowed(put("ann", `${choosing}/turn`, { egg: 3, who: "ann" }));
+  await allowed(put("ben", `${choosing}/turn`, { egg: 4, who: "ben" }));
+  await allowed(put("ann", `${choosing}/likes/ann`, 4));
+  await allowed(put("ben", `${choosing}/likes/ben`, 4));
+  assert.deepEqual((await get("ann", choosing)).value, { turn: { egg: 4, who: "ben" }, likes: { ann: 4, ben: 4 } });
+  await allowed(remove("ann", `${choosing}/likes/ann`));
+  await refused(put("ann", `${choosing}/likes/ben`, 1));
+  await refused(put("ann", `${choosing}/turn`, { egg: 1, who: "ben" }));
+  for (const egg of [-1, 1.5, 100, "1"]) {
+    await refused(put("ann", `${choosing}/turn`, { egg, who: "ann" }));
+    await refused(put("ann", `${choosing}/likes/ann`, egg));
+  }
+  await refused(put("ann", `${choosing}/extra`, true));
+  for (const who of [undefined, "eve"]) {
+    await refused(get(who, choosing));
+    await refused(put(who, `${choosing}/turn`, { egg: 1, who: who ?? "ann" }));
+  }
+});
+
+test("only a chosen egg names an egg", async () => {
+  await pair();
+  await allowed(put("ann", eventPath(), care("ann", { kind: "chosen", egg: 2 })));
+  await refused(put("ann", eventPath(), care("ann", { kind: "chosen" })));
+  await refused(put("ann", eventPath(), care("ann", { egg: 2 })));
+  for (const egg of [-1, 2.5, "2"]) await refused(put("ann", eventPath(), care("ann", { kind: "chosen", egg })));
+});
