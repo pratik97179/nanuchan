@@ -20,8 +20,6 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.scenePhase) private var phase
 
-    private static let misoArea = CGRect(x: 343, y: 122, width: 160, height: 172)
-
     var body: some View {
         switch art {
         case .success(let art): house(art.pictures, art.miso)
@@ -80,6 +78,8 @@ struct HomeView: View {
         .onChange(of: SendTrigger(open: shared.isOpen, care: model.undelivered, notes: model.undeliveredNotes)) { _, new in
             if new.open { shared.send(new.care, new.notes) }
         }
+        .task(id: model.hold) { await model.warm() }
+        .task(id: model.mustHatch) { if model.mustHatch { await model.hatch() } }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
@@ -102,11 +102,23 @@ struct HomeView: View {
         .contentShape(.rect)
         .gesture(stroking(on: stage))
         .accessibilityElement()
-        .accessibilityLabel("Miso")
-        .accessibilityValue(model.mood.current.word)
-        .accessibilityHint("Strokes Miso")
+        .accessibilityLabel(model.life.current.isEgg ? "Egg" : "Miso")
+        .accessibilityValue(model.moodWord)
+        .accessibilityHint(model.life.current.isEgg ? "Holds the egg for ten seconds" : "Strokes Miso")
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.stroke() }
+        .accessibilityAction { if model.life.current.isEgg { holdForAWhile() } else { model.stroke() } }
+    }
+
+    /// For VoiceOver, where a finger cannot stay on the egg.
+    private func holdForAWhile() {
+        let egg = CGPoint(x: HomeModel.misoArea.midX, y: HomeModel.misoArea.midY)
+        Task {
+            shared.touch(egg)
+            model.hold(true)
+            try? await Task.sleep(for: .seconds(10))
+            model.hold(false)
+            shared.touch(nil)
+        }
     }
 
     private func stroking(on stage: Stage) -> some Gesture {
@@ -115,7 +127,8 @@ struct HomeView: View {
                 finger = stage.toDesign(touch.location)
                 shared.touch(finger)
                 touching.set(true, at: .now)
-                guard Self.misoArea.contains(stage.toDesign(touch.startLocation)) else { return }
+                guard HomeModel.misoArea.contains(stage.toDesign(touch.startLocation)) else { return }
+                model.hold(HomeModel.misoArea.contains(finger))
                 if let lastTouch { strokeLength += hypot(finger.x - lastTouch.x, finger.y - lastTouch.y) }
                 lastTouch = finger
                 if strokeLength > 130 {
@@ -127,6 +140,7 @@ struct HomeView: View {
                 if lastTouch != nil, abs(strokeLength) <= 10 { model.touch() }
                 lastTouch = nil
                 strokeLength = 0
+                model.hold(false)
                 touching.set(false, at: .now)
                 shared.touch(nil)
             }

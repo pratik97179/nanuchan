@@ -109,7 +109,8 @@ struct SharingTests {
 
         model.share()
         #expect(model.note == nil && !model.noteWaiting.current && !model.partnerHere)
-        #expect(model.isShared && model.traces.isEmpty && model.moments.isEmpty)
+        #expect(model.isShared && model.traces.isEmpty)
+        #expect(model.life.current == .egg(.new) && model.undelivered.map(\.kind) == [.paired])
 
         model.receive([PetEvent(kind: .fed, who: .partner, date: noon)], live: true)
         #expect(model.caption.unmarked == "Your partner filled the bowl.")

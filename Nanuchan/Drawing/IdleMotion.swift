@@ -16,12 +16,19 @@ nonisolated enum IdleMotion {
     private static let glanceX = Keyframes([(0, 0), (0.3, 0), (0.38, 5), (0.6, 5), (0.7, -5), (0.88, -5), (1, 0)])
     private static let glanceY = Keyframes([(0, 0), (0.3, 0), (0.38, -3), (0.6, -3), (0.7, 0), (1, 0)])
     private static let doze = Keyframes([(0, 1), (0.5, 0.35), (1, 1)])
+    private static let peek = Keyframes([(0, 6), (0.5, -8), (1, 6)])
+    private static let there = Keyframes([(0, 0), (0.5, 1), (1, 0)])
+    private static let step = Keyframes([(0, 15), (0.5, -15), (1, 15)])
+    private static let rocking = Keyframes([(0, 0), (0.6, 0), (0.66, -5), (0.74, 5), (0.82, -3), (0.9, 2), (1, 0)])
     private static let breath = Keyframes([(0, 0), (0.5, 1), (1, 0)])
 
     static func breathing(at time: Double) -> CGAffineTransform {
         let amount = breath.looping(at: time, every: 3.6)
         return CGAffineTransform(scaleX: 1 + 0.018 * amount, y: 1 - 0.028 * amount)
     }
+
+    /// How far the egg leans, in degrees.
+    static func rock(at time: Double, every seconds: Double) -> Double { rocking.looping(at: time, every: seconds) }
 
     /// - Parameters:
     ///   - gaze: where the eyes look, in the drawing's units.
@@ -37,6 +44,13 @@ nonisolated enum IdleMotion {
             translationX: glanceX.looping(at: time, every: 9) * (1 - attention) + gaze.dx * attention,
             y: glanceY.looping(at: time, every: 9) * (1 - attention) + gaze.dy * attention
         ))
+        case .wag: rotation(tail.looping(at: time, every: 1.8))
+        case .peek: Pose(transform: CGAffineTransform(translationX: 0, y: peek.looping(at: time, every: 4.2)))
+        case .reach:
+            Pose(transform: CGAffineTransform(translationX: 4 * there.looping(at: time, every: 1.9), y: -14 * there.looping(at: time, every: 1.9)))
+        case .wiggle: Pose(transform: CGAffineTransform(translationX: 7 * there.looping(at: time, every: 0.7), y: 0))
+        case .stepA: rotation(step.looping(at: time, every: 1))
+        case .stepB: rotation(step.looping(at: time + 0.5, every: 1))
         case .doze: Pose(opacity: doze.looping(at: time, every: 3.2))
         }
     }

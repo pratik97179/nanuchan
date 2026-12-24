@@ -13,12 +13,20 @@ struct MoodSlot: View {
             VStack(alignment: .leading, spacing: 8 * s) {
                 TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { timeline in
                     Canvas { context, _ in
-                        guard let figure = miso[model.mood.current.rawValue] else { return }
+                        guard let figure = miso[model.figure] else { return }
                         context.scaleBy(x: s, y: s)
                         context.translateBy(x: -3 + 104 * 0.3077, y: -0.5 + 332 * 0.3077)
                         context.scaleBy(x: 0.3077, y: 0.3077)
-                        // Asleep, Miso's head lies lower and to the side.
-                        if model.mood.current == .sleeping { context.translateBy(x: 70, y: -197) }
+                        // Brings the eyes to where the grown cat has them. Asleep, the head lies lower and to the side.
+                        let shift: (x: Double, y: Double) = switch (model.life.current, model.mood.current) {
+                        case (.egg, _): (x: 0.0, y: -139.0)
+                        case (.baby, _) where model.figure == "baby-playing": (x: -48, y: -191)
+                        case (.baby, .sleeping): (x: 52, y: -194)
+                        case (.baby, _): (x: 0, y: -158)
+                        case (.grown, .sleeping): (x: 70, y: -197)
+                        case (.grown, _): (x: 0, y: 0)
+                        }
+                        context.translateBy(x: shift.x, y: shift.y)
                         let time = still ? 0 : timeline.date.timeIntervalSinceReferenceDate
                         figure.draw(in: context) { IdleMotion.pose(of: $0, at: time, gaze: .zero, attention: 0) }
                     }
@@ -31,7 +39,7 @@ struct MoodSlot: View {
                         .strokeBorder(Color(hex: "#2B2420").shadow(.drop(color: Color(hex: "#0C0A0E").opacity(0.6), radius: 2, y: 2)), lineWidth: 1.5 * s)
                 }
                 .shadow(color: Color(hex: "#0A0E14").opacity(0.4), radius: 1, y: 2)
-                MoodText(words: model.mood.current.word, mood: model.mood.current, size: stage.letterSize(18), alignment: .leading).foregroundStyle(model.mood.current.ink).wordShade()
+                MoodText(words: model.moodWord, mood: model.mood.current, size: stage.letterSize(18), alignment: .leading).foregroundStyle(model.mood.current.ink).wordShade()
                     .background {
                         // A thin wash of ink, so the colour reads against pale paper and sky.
                         Capsule().fill(Color(hex: "#1D1A1C").opacity(0.5)).padding(.horizontal, -8 * s).blur(radius: 7 * s)
@@ -44,7 +52,7 @@ struct MoodSlot: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Miso's mood: \(model.mood.current.word). Ask why.")
+        .accessibilityLabel(model.life.current.isEgg ? "The egg: \(model.moodWord). Ask why." : "Miso's mood: \(model.moodWord). Ask why.")
         .placed(x: 54, y: 62, width: 76, height: 72, on: stage)
     }
 }

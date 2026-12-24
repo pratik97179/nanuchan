@@ -36,12 +36,14 @@ struct GardenScene {
         floor.scaleBy(x: 0.86, y: 0.86)
         floor.translateBy(x: -422, y: -343.2)
         drawShade(CGRect(x: 352, y: 318, width: 150, height: 34), in: floor)
-        drawShade(CGRect(x: 285, y: 327, width: 66, height: 18), in: floor)
-        draw(.bowl, in: CGRect(x: 284, y: 297, width: 68, height: 46), light: light, context: floor)
+        if !model.life.current.isEgg {
+            drawShade(CGRect(x: 285, y: 327, width: 66, height: 18), in: floor)
+            draw(.bowl, in: CGRect(x: 284, y: 297, width: 68, height: 46), light: light, context: floor)
+        }
         draw(.food, in: CGRect(x: 289, y: 293, width: 60, height: 29), light: light, opacity: presence(model.foodShown), context: floor)
         draw(.letter, in: CGRect(x: 494, y: 322, width: 74, height: 28), light: light, opacity: model.letterShown ? 1 : 0, context: floor)
         drawYarn(in: floor)
-        drawMiso(light: light, in: floor)
+        if model.life.current.isEgg { drawEgg(light: light, in: floor) } else { drawMiso(light: light, in: floor) }
         drawFlecks(in: floor)
 
         drawComb(in: context)
@@ -84,8 +86,10 @@ struct GardenScene {
     private static let squashY = Keyframes([(0, 1), (0.3, 0.93), (0.65, 1.03), (1, 1)])
 
     private func drawMiso(light: Daylight, in context: GraphicsContext) {
-        guard let figure = miso[model.mood.current.rawValue] else { return }
+        let run = model.life.current == .baby ? model.ranIn.map { progress(since: $0, over: 2.4) } ?? 1 : 1
+        guard let figure = miso[run < 1 ? "baby-walking" : model.figure] else { return }
         var layer = context
+        layer.translateBy(x: -190 * (1 - run), y: 0)
         if light.night > 0.01 { layer.addFilter(.colorMultiply(Color(white: 1 - 0.2 * light.night))) }
         if model.caring.current == .play, model.yarnShown.current {
             let leap = YarnGame.leap(at: since(model.yarnShown.date))
@@ -102,6 +106,46 @@ struct GardenScene {
         layer.drawLayer { inner in
             figure.draw(in: inner) { IdleMotion.pose(of: $0, at: time, gaze: gaze, attention: attention) }
         }
+    }
+
+    private static let basket = CGRect(x: -205, y: -196, width: 410, height: 252)
+    /// The part of the basket in front of the egg.
+    private static let basketFront = Path(vector: "M-210 -128C-176 -66 -92 -46 0 -46C92 -46 176 -66 210 -128L210 70L-210 70Z") ?? Path()
+
+    private func drawEgg(light: Daylight, in context: GraphicsContext) {
+        guard let figure = miso[model.figure] else { return }
+        var layer = context
+        layer.translateBy(x: 424, y: 327.75)
+        layer.scaleBy(x: 0.41277, y: 0.41277)
+        let warmth = switch model.life.current {
+        case .egg(.new): 0.0
+        case .egg(.warm): 0.45
+        default: 0.6
+        }
+        let held = presence(model.holding), glow = max(warmth, held * 0.75) * (0.85 + 0.15 * sin(time * 2))
+        if glow > 0 {
+            let radius = 300 + 50 * held, light = Color(hex: "#FFD9A0")
+            layer.fill(Path(ellipseIn: CGRect(x: -radius, y: -170 - radius, width: radius * 2, height: radius * 2)),
+                       with: .radialGradient(Gradient(colors: [light.opacity(glow), light.opacity(0)]), center: CGPoint(x: 0, y: -170), startRadius: 0, endRadius: radius))
+        }
+        var wicker = layer
+        if light.night > 0.01 { wicker.addFilter(.colorMultiply(Color(white: 1 - 0.4 * light.night))) }
+        wicker.draw(pictures[.basket], in: Self.basket)
+
+        var shell = layer
+        if light.night > 0.01 { shell.addFilter(.colorMultiply(Color(white: 1 - 0.2 * light.night))) }
+        shell.translateBy(x: 0, y: -36)
+        let lean = switch (model.hatching.current, model.life.current) {
+        case (.open, _), (nil, .egg(.new)): 0.0
+        case (.rocking, _): IdleMotion.rock(at: time, every: 0.8)
+        case (nil, .egg(.warm)): IdleMotion.rock(at: time, every: 4.8)
+        default: IdleMotion.rock(at: time, every: 2.2)
+        }
+        shell.rotate(by: .degrees(lean))
+        shell.drawLayer { inner in figure.draw(in: inner) { IdleMotion.pose(of: $0, at: time, gaze: .zero, attention: 0) } }
+
+        wicker.clip(to: Self.basketFront)
+        wicker.draw(pictures[.basket], in: Self.basket)
     }
 
     /// How much Miso and your light follow the finger, from 0 to 1.
@@ -135,6 +179,8 @@ struct GardenScene {
         let p = UnitCurve.easeInOut.value(at: progress(since: model.caring.date, over: 2))
         var layer = context
         layer.addFilter(.shadow(color: Color(hex: "#080C14").opacity(0.45), radius: 4, y: 8))
+        // The baby is only half as tall.
+        if model.life.current == .baby { layer.translateBy(x: 0, y: 34) }
         let width = 39 * 0.55, height = 92 * 0.55
         layer.draw(pictures[.comb], in: CGRect(x: Self.combX.value(at: p) + 19.5 - width / 2, y: Self.combY.value(at: p) + 46 - height / 2, width: width, height: height))
     }

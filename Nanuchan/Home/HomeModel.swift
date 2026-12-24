@@ -72,11 +72,24 @@ nonisolated struct Fleck: Sendable {
     let duration: Double
 }
 
+/// Who is warming the egg right now.
+nonisolated enum Hold { case nobody, you, both }
+
+/// The egg rocks, then Miso looks out of it.
+nonisolated enum Hatching: Sendable { case rocking, open }
+
 /// What is happening in the garden house, and how Miso answers.
 @Observable
 final class HomeModel {
     private(set) var mood: Change<Mood>
     private(set) var caption: String
+    /// How far Miso had grown at the time on the scroll.
+    private(set) var life = Change(Life.grown)
+    /// Whether you are holding the egg.
+    private(set) var holding = Change(false)
+    private(set) var hatching: Change<Hatching?> = Change(nil)
+    /// When the baby last came running to meet you.
+    private(set) var ranIn: Date?
     /// Where the scroll stands: 1 is now, 0 is 22 hours ago.
     private(set) var position = 1.0
     private(set) var foodShown = Change(false)
@@ -92,10 +105,24 @@ final class HomeModel {
     private(set) var strokes = 0
     private(set) var knocks = 0
 
+    /// Where a touch reaches Miso, or the egg.
+    static let misoArea = CGRect(x: 343, y: 122, width: 160, height: 172)
+
     var isNow: Bool { position > 0.985 }
     var day: LastDay { LastDay(now: now()) }
     /// The note lies on the floor only in the present.
     var letterShown: Bool { noteWaiting.current && isNow }
+
+    var moodWord: String { if case .egg(let egg) = life.current { egg.word } else { mood.current.word } }
+
+    /// The name of the drawing for this moment.
+    var figure: String {
+        switch life.current {
+        case .egg(let egg): hatching.current == .open ? "egg-open" : egg == .cracked ? "egg-cracked" : "egg-whole"
+        case .baby: caring.current == .play && yarnShown.current && mood.current != .happy ? "baby-playing" : "baby-\(mood.current.rawValue)"
+        case .grown: mood.current.rawValue
+        }
+    }
 
     var foodLeft: Double { pet.foodLeft(at: now()) }
     /// Whether your partner shares Miso.
@@ -113,7 +140,7 @@ final class HomeModel {
         let day = day
         var latest: [PetEvent.Kind: PetEvent] = [:]
         for event in pet.events where event.who == .partner && day.position(of: event.date) != nil { latest[event.kind] = event }
-        return latest.values.map(Trace.init) + (noteWaiting.current ? [Trace.note] : [])
+        return latest.values.compactMap(Trace.init) + (noteWaiting.current ? [Trace.note] : [])
     }
     /// What can be looked back at.
     var moments: [Moment] { pet.events.filter { day.position(of: $0.date) != nil }.map(Moment.init) }
@@ -165,7 +192,13 @@ final class HomeModel {
         showing = .now
         foodShown.set(false, at: now())
         yarnShown.set(false, at: now())
-        if let welcome, feeling.mood != .sleeping { settle(.happy, welcome) } else { showPresent() }
+        if pet.hasJustGrown(at: now()) {
+            pet.noticedGrowth()
+            store.save(pet)
+            return settle(.happy, "*When* did Miso get so tall?")
+        }
+        if currentLife == .baby, ![.sleeping, .hungry].contains(feeling.mood) { ranIn = now() }
+        if let welcome, !currentLife.isEgg, feeling.mood != .sleeping { settle(.happy, welcome) } else { showPresent() }
     }
 
     func leave() {
@@ -191,8 +224,9 @@ final class HomeModel {
         pet.isShared = true
         store.save(pet)
         guard caring.current == nil else { return }
+        if pet.last(.paired) == nil { remember(.paired) }
         look(at: 1)
-        settle(.happy, "Now Miso has *two* of you.")
+        showPresent()
     }
 
     /// Care from the shared history arrived. Miso answers at once if it happens right now.
@@ -200,7 +234,7 @@ final class HomeModel {
         let known = Set(pet.events.map(\.id))
         pet.receive(events)
         store.save(pet)
-        if live, isNow, caring.current == nil, let event = events.last, !known.contains(event.id), now().timeIntervalSince(event.date) < 60 {
+        if live, isNow, caring.current == nil, let event = events.last, !known.contains(event.id), now().timeIntervalSince(event.date) < 60, event.kind.isCare || event.kind == .warmed {
             add(.heart(.partner), at: CGPoint(x: 444, y: 168), travel: CGVector(dx: 12, dy: -62), for: 1.5)
             settle(event.kind == .bathed ? .calm : .happy, Moment(event).line)
         } else {
@@ -232,6 +266,7 @@ final class HomeModel {
         let day = day
         let near = nearest(to: self.position, within: 0.055)
         let next: Showing = isNow ? .now : near.map(Showing.moment) ?? .quiet
+        updateLife()
         guard next != showing else { return }
         showing = next
         tracesShown = false
@@ -242,9 +277,9 @@ final class HomeModel {
             show(moment.mood)
             caption = moment.line
         case .quiet:
-            let slept = day.daylight(at: self.position).isBedtime
+            let slept = day.daylight(at: self.position).isBedtime && !life.current.isEgg
             show(slept ? .sleeping : .calm)
-            caption = slept ? "Miso slept." : "A quiet stretch."
+            caption = slept ? "Miso slept." : life.current.isEgg ? "The egg *waited.*" : "A quiet stretch."
         }
         if case .moment(let moment) = next {
             foodShown.set(moment.food, at: now())
@@ -270,7 +305,8 @@ final class HomeModel {
 
     /// Hunger, sleep and restlessness come and go with real time.
     func followClock() {
-        guard isNow, caring.current == nil, now() >= answeringUntil, mood.current != feeling.mood else { return }
+        guard isNow, caring.current == nil, hatching.current == nil, hold == .nobody, now() >= answeringUntil,
+              mood.current != feeling.mood || life.current != currentLife else { return }
         showPresent()
     }
 
@@ -280,10 +316,68 @@ final class HomeModel {
         caption = feeling.line
     }
 
+    // MARK: The egg
+
+    private var currentLife: Life { pet.missedHatching ? .egg(.cracked) : pet.life(at: now()) }
+    private func updateLife() { life.set(isNow ? currentLife : pet.life(at: day.date(at: position)), at: now()) }
+
+    var hold: Hold {
+        guard isNow, life.current.isEgg, hatching.current == nil, holding.current else { return .nobody }
+        return partnerTouch.current.map(Self.misoArea.contains) == true ? .both : .you
+    }
+
+    /// A finger came down on the egg, or left it.
+    func hold(_ isHolding: Bool) {
+        guard isHolding != holding.current else { return }
+        if isHolding, life.current.isEgg { look(at: 1) }
+        holding.set(isHolding, at: now())
+        if !isHolding, life.current.isEgg, hatching.current == nil, now() >= answeringUntil { showPresent() }
+    }
+
+    /// Warms the egg for as long as `hold` stays the same. Cancelled when it changes.
+    func warm() async {
+        let hold = hold
+        guard hold != .nobody else { return }
+        let opens = hold == .both && life.current == .egg(.cracked)
+        answeringUntil = .distantPast
+        caption = opens ? "*Don't let go.*" : hold == .both ? "It feels you *both.*" : "Keep *holding.*"
+        await pause(opens ? 4 : 2.5)
+        guard !Task.isCancelled, self.hold == hold else { return }
+        strokes += 1
+        remember(opens ? .hatched : .warmed)
+        addHearts()
+        guard !opens else { return }
+        updateLife()
+        answeringUntil = now().addingTimeInterval(20)
+        caption = life.current == .egg(.cracked) ? "It is *ready.* Now it needs both of you at once." : "*Warm.* Something moved in there."
+    }
+
+    /// The egg has opened and you have not seen it yet, because it happened just now or while you were gone.
+    var mustHatch: Bool { pet.missedHatching && isNow && caring.current == nil }
+
+    func hatch() async {
+        guard hatching.current == nil, pet.missedHatching else { return }
+        updateLife()
+        tracesShown = false
+        hatching.set(.rocking, at: now())
+        caption = "It is *moving.*"
+        await pause(2.4)
+        hatching.set(.open, at: now())
+        knocks += 1
+        caption = "*Somebody* is looking at you."
+        await pause(4)
+        pet.watchedHatching()
+        store.save(pet)
+        hatching.set(nil, at: now())
+        updateLife()
+        addHearts()
+        settle(.happy, "*Hello,* little one.")
+    }
+
     // MARK: Touching Miso
 
     func stroke() {
-        guard caring.current == nil else { return }
+        guard caring.current == nil, !life.current.isEgg else { return }
         let woke = wake()
         strokes += 1
         remember(.stroked)
@@ -292,7 +386,7 @@ final class HomeModel {
     }
 
     func touch() {
-        guard caring.current == nil else { return }
+        guard caring.current == nil, !life.current.isEgg else { return }
         if wake() {
             show(feeling.mood)
             caption = "Miso blinks awake. *Oh,* it's you."
@@ -317,7 +411,7 @@ final class HomeModel {
     // MARK: Care
 
     func pickUp() {
-        guard caring.current == nil else { return }
+        guard caring.current == nil, !refusesCare() else { return }
         wake()
         show(.curious)
         caption = "*Drop it* on Miso."
@@ -329,10 +423,21 @@ final class HomeModel {
         caption = "Back where it lives."
     }
 
+    /// An egg wants nothing but warmth.
+    private func refusesCare() -> Bool {
+        guard currentLife.isEgg else { return false }
+        guard hatching.current == nil else { return true }
+        look(at: 1)
+        answeringUntil = now().addingTimeInterval(20)
+        caption = "The egg only needs *warmth.*"
+        return true
+    }
+
     func use(_ care: Care) async {
-        guard caring.current == nil else { return }
+        guard caring.current == nil, !refusesCare() else { return }
         tracesShown = false
         let slept = wake()
+        ranIn = nil
         caring.set(care, at: now())
         knocks += 1
         if slept {
@@ -440,7 +545,10 @@ final class HomeModel {
 
     // MARK: Helpers
 
-    private func show(_ next: Mood) { mood.set(next, at: now()) }
+    private func show(_ next: Mood) {
+        updateLife()
+        mood.set(next, at: now())
+    }
 
     private func settle(_ next: Mood, _ words: String) {
         answeringUntil = now().addingTimeInterval(20)

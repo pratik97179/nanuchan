@@ -4,6 +4,8 @@ import SwiftUI
 nonisolated struct Figure: Sendable {
     enum Part: String, Decodable, Sendable {
         case blink, earR, earL, sway, head, look
+        /// Only in the egg and the baby.
+        case wag, peek, reach, wiggle, stepA, stepB
         /// The letters over a sleeping Miso, fading in and out.
         case doze = "tw"
     }

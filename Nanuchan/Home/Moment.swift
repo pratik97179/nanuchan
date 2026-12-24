@@ -21,6 +21,9 @@ extension Moment {
         case .groomed: (.happy, "\(who) *combed* Miso until it shone.")
         case .played: (.curious, "\(who) and Miso chased the *yarn.*")
         case .stroked: (.happy, "\(who) *stroked* Miso.")
+        case .paired: (.calm, "An egg *appeared* in the basket.")
+        case .warmed: (.calm, "\(who) *warmed* the egg.")
+        case .hatched: (.happy, "The egg *opened.* You were both there.")
         }
         self.init(date: event.date, who: event.who, mood: mood, line: line, food: event.kind == .fed, yarn: event.kind == .played)
     }
@@ -35,14 +38,18 @@ nonisolated struct Trace: Equatable, Sendable {
 }
 
 extension Trace {
-    init(_ event: PetEvent) {
-        let (x, y, words) = switch event.kind {
+    /// Nil for what leaves no mark.
+    init?(_ event: PetEvent) {
+        let mark: (x: Double, y: Double, words: String)? = switch event.kind {
         case .fed: (316.0, 300.0, "Filled the bowl")
         case .stroked: (424.0, 116.0, "Stroked Miso")
         case .bathed: (578.0, 222.0, "Bathed Miso")
         case .groomed: (270.0, 222.0, "Combed Miso")
         case .played: (578.0, 150.0, "Rolled the yarn")
+        case .warmed: (424.0, 150.0, "Warmed the egg")
+        case .paired, .hatched: nil
         }
-        self.init(x: x, y: y, words: "\(words), \(event.date.formatted(.dateTime.hour()).lowercased())")
+        guard let mark else { return nil }
+        self.init(x: mark.x, y: mark.y, words: "\(mark.words), \(event.date.formatted(.dateTime.hour()).lowercased())")
     }
 }

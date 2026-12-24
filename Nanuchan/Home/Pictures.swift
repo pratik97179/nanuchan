@@ -8,7 +8,7 @@ struct Pictures {
 
     enum Light: String, CaseIterable { case morning, dusk, night }
     enum Lit: String, CaseIterable { case garden, bowl, food, letter }
-    enum Object: String, CaseIterable { case jar, pail, comb, yarn, cloth, pockets, door, screen, note, wall, path }
+    enum Object: String, CaseIterable { case jar, pail, comb, yarn, basket, cloth, pockets, door, screen, note, wall, path }
 
     private let lit: [String: Image]
     private let objects: [Object: Image]

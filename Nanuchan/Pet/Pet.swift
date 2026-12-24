@@ -2,7 +2,8 @@ import Foundation
 
 /// Something a person did with Miso. Never edited afterwards.
 nonisolated struct PetEvent: Codable, Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case fed, bathed, groomed, played, stroked }
+    /// `paired` brings the egg, and `hatched` opens it.
+    enum Kind: String, Codable, Sendable { case fed, bathed, groomed, played, stroked, paired, warmed, hatched }
     /// The same on both phones, so an event that arrives twice counts once.
     let id: UUID
     let kind: Kind
@@ -43,6 +44,9 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
     private var shared: Bool?
     private var home: String?
     var lastVisit: Date?
+    // Nil until it has been watched on this phone.
+    private var sawHatching: Bool?
+    private var sawGrown: Bool?
 
     /// How Miso feels, and what there is to say about it.
     struct Feeling: Equatable, Sendable {
@@ -62,9 +66,9 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
 
     // MARK: Remembering
 
-    /// Adds an event. Stroking again and again within ten minutes counts once.
+    /// Adds an event. Stroking or warming again and again within ten minutes counts once.
     mutating func remember(_ kind: PetEvent.Kind, by who: Person, at date: Date) {
-        if kind == .stroked, let last = events.last(where: { $0.kind == .stroked && $0.who == who }), date.timeIntervalSince(last.date) < 600 { return }
+        if kind == .stroked || kind == .warmed, let last = events.last(where: { $0.kind == kind && $0.who == who }), date.timeIntervalSince(last.date) < 600 { return }
         events.append(PetEvent(kind: kind, who: who, date: date))
         events.sort { $0.date < $1.date }
     }
@@ -124,6 +128,32 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
         [lastVisit, events.last?.date].compactMap(\.self).max().map { max(0, now.timeIntervalSince($0)) } ?? 0
     }
 
+    // MARK: Growing up
+
+    /// The egg cracks on the third day, once you have both warmed it. It waits as long as that takes.
+    func life(at date: Date) -> Life {
+        let past = events.prefix { $0.date <= date }
+        guard let laid = past.firstIndex(where: { $0.kind == .paired }) else { return .grown }
+        let since = past[laid...]
+        guard let hatched = since.firstIndex(where: { $0.kind == .hatched }) else {
+            let warmed = Set(since.lazy.filter { $0.kind == .warmed }.map(\.who))
+            if warmed.count == 2, date.timeIntervalSince(past[laid].date) >= 48 * Self.hour { return .egg(.cracked) }
+            return .egg(warmed.isEmpty ? .new : .warm)
+        }
+        // Time alone is not enough: you must also have done some of the same things.
+        guard date.timeIntervalSince(past[hatched].date) >= 14 * 24 * Self.hour else { return .baby }
+        func care(by who: Person) -> Set<PetEvent.Kind> { Set(since[hatched...].lazy.filter { $0.who == who && $0.kind.isCare }.map(\.kind)) }
+        return care(by: .you).intersection(care(by: .partner)).count >= 3 ? .grown : .baby
+    }
+
+    /// The egg has opened, but this phone has not shown it yet.
+    var missedHatching: Bool { last(.hatched) != nil && sawHatching != true }
+    mutating func watchedHatching() { sawHatching = true }
+
+    /// Miso grew up from the egg, and this phone has not remarked on it yet.
+    func hasJustGrown(at now: Date) -> Bool { last(.hatched) != nil && sawGrown != true && life(at: now) == .grown }
+    mutating func noticedGrowth() { sawGrown = true }
+
     // MARK: Needs
 
     func isHungry(at now: Date) -> Bool { since(.fed, now).map { $0 > Self.hungryAfter } ?? true }
@@ -133,8 +163,10 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
 
     /// From 1, rested, down to 0. Each game costs some, and four hours bring it back.
     func energy(at now: Date) -> Double {
+        // A baby tires sooner.
+        let cost = life(at: now) == .baby ? 0.5 : 0.3
         let spent = events.reversed().prefix { now.timeIntervalSince($0.date) < 4 * Self.hour }.filter { $0.kind == .played }
-            .reduce(0) { $0 + 0.3 * (1 - max(0, now.timeIntervalSince($1.date)) / (4 * Self.hour)) }
+            .reduce(0) { $0 + cost * (1 - max(0, now.timeIntervalSince($1.date)) / (4 * Self.hour)) }
         return max(0, 1 - spent)
     }
 
@@ -154,7 +186,9 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
 
     var character: Character {
         // Each shared moment moves Miso a small step, so a habit takes weeks to form and weeks to change.
-        events.reduce(into: Character()) { character, event in
+        // The cat from the egg starts with a character of its own.
+        let own = events.firstIndex { $0.kind == .paired }.map { events[$0...] } ?? events[...]
+        return own.lazy.filter(\.kind.isCare).reduce(into: Character()) { character, event in
             func drift(_ value: inout Double, toward goal: Double) { value += (goal - value) * 0.015 }
             drift(&character.playful, toward: event.kind == .played ? 1 : 0)
             drift(&character.cuddly, toward: event.kind == .stroked ? 1 : 0)
@@ -165,6 +199,7 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
     // MARK: Feeling
 
     func feeling(at now: Date, bedtime: Bool) -> Feeling {
+        if case .egg(let egg) = life(at: now) { return Feeling(mood: .calm, line: egg.line) }
         if isAsleep(at: now, bedtime: bedtime) {
             return Feeling(mood: .sleeping, line: bedtime ? Mood.sleeping.reason : "*Worn out* from all that yarn. A short nap.")
         }
@@ -178,6 +213,8 @@ nonisolated struct Pet: Codable, Equatable, Sendable {
             case .groomed: Feeling(mood: .happy, line: "Still *soft* from the comb.")
             case .played: Feeling(mood: .happy, line: "Miso is *thinking* about that yarn.")
             case .stroked: Feeling(mood: .happy, line: Mood.happy.reason)
+            case .hatched: Feeling(mood: .curious, line: "*Everything* is new today.")
+            case .paired, .warmed: Feeling(mood: .calm, line: calmLine)
             }
         }
         // A playful cat gets restless sooner.
