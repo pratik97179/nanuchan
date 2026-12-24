@@ -133,6 +133,7 @@ test("history cannot be edited, deleted or forged", async () => {
 test("malformed care is refused", async () => {
   await pair();
   await refused(put("ann", eventPath(), care("ann", { kind: "flown" })));
+  for (const kind of ["paired", "warmed", "hatched"]) await allowed(put("ann", eventPath(), care("ann", { kind })));
   await refused(put("ann", eventPath(), care("ann", { at: Date.now() + 3600 * 1000 })));
   await refused(put("ann", eventPath(), care("ann", { at: "now" })));
   await refused(put("ann", eventPath(), care("ann", { extra: "x" })));
