@@ -160,9 +160,9 @@ struct LightEditor: View {
                 .shadow(color: .coral.opacity(0.5), radius: 30 * s)
                 .placed(x: 400, y: 112, width: 44, height: 44, on: stage)
             VStack(spacing: 4 * s) {
-                Text("Your name").font(stage.font(13)).foregroundStyle(Color(hex: "#F6E3DC"))
+                Text("Your name").font(stage.pixels(13)).foregroundStyle(Color(hex: "#F6E3DC"))
                 TextField("You", text: $name)
-                    .font(stage.font(25))
+                    .font(stage.pixels(25))
                     .foregroundStyle(Color(hex: "#FAF6EC"))
                     .multilineTextAlignment(.center)
                     .autocorrectionDisabled()
@@ -179,7 +179,7 @@ struct LightEditor: View {
                     Button { motion = option } label: {
                         VStack(spacing: 9 * s) {
                             PersonLight(color: .coral, size: 12 * s, motion: option)
-                            Text(option.rawValue.capitalized).font(stage.font(13)).foregroundStyle(motion == option ? Color.coral : .words)
+                            Text(option.rawValue.capitalized).font(stage.pixels(13)).foregroundStyle(motion == option ? Color.coral : .words)
                         }
                         .frame(width: 84 * s, height: 66 * s)
                         .contentShape(.rect)
@@ -195,6 +195,48 @@ struct LightEditor: View {
         .offset(y: naming ? -96 * s : 0)
         .animation(.easeOut(duration: 0.25), value: naming)
         .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+}
+
+/// The two of you choose the name. The one the child came with is offered.
+struct NameEditor: View {
+    let isNew: Bool
+    let stage: Stage
+    let give: (String) -> Void
+    @State private var name: String
+    @FocusState private var writing: Bool
+
+    init(name: String, isNew: Bool, stage: Stage, give: @escaping (String) -> Void) {
+        (self.isNew, self.stage, self.give) = (isNew, stage, give)
+        _name = State(initialValue: name)
+    }
+
+    var body: some View {
+        ZStack {
+            Text(isNew ? "What is its name?" : "Its name").font(stage.pixels(21)).foregroundStyle(Color(hex: "#FAF6EC")).wordShade()
+                .placed(x: 172, y: 112, width: 500, height: 36, on: stage)
+            TextField("", text: $name, prompt: Text("Name").foregroundStyle(Color.words.opacity(0.35)))
+                .font(stage.pixels(32)).foregroundStyle(Color(hex: "#FAF6EC"))
+                .multilineTextAlignment(.center)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .focused($writing)
+                .onSubmit { give(name) }
+                .onChange(of: name) { name = String(name.prefix(12)) }
+                .accessibilityLabel("Name")
+                .overlay(alignment: .bottom) { Rectangle().fill(Color.coral.opacity(0.75)).frame(height: 2) }
+                .placed(x: 302, y: 160, width: 240, height: 48, on: stage)
+            Button { give(name) } label: {
+                Text(isNew ? "That is the name" : "Done").font(stage.pixels(15)).foregroundStyle(Color(hex: "#1B1238"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(LinearGradient(colors: [Color(hex: "#C9FBFF"), .aqua], startPoint: .top, endPoint: .bottom), in: .rect(cornerRadius: 9))
+                    .shadow(color: .aqua.opacity(0.6), radius: 9)
+            }
+            .buttonStyle(.plain)
+            .placed(x: 337, y: 234, width: 170, height: 42, on: stage)
+        }
+        
         .accessibilityAddTraits(.isModal)
     }
 }

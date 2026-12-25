@@ -1,65 +1,84 @@
 import SwiftUI
 
 struct HomeView: View {
-    static let space = "house"
+    enum Dialog { case light, note, name, stats }
+    private struct SendTrigger: Equatable { let open: Bool, care: [ChildEvent], notes: [Note] }
 
-    private enum Dialog { case light, note }
-    private struct SendTrigger: Equatable { let open: Bool, care: [PetEvent], notes: [Note] }
-
-    @State private var model = HomeModel()
+    @State private var model = Self.home()
     @State private var shared = SharedHome()
-    @State private var art = Result { (pictures: try Pictures(), miso: try Figure.load("Miso"), eggs: try EggRenderer()) }
-    @State private var finger = CGPoint(x: 424, y: 190)
-    @State private var touching = Change(false)
-    @State private var strokeLength = 0.0
-    @State private var lastTouch: CGPoint?
-    @State private var held: HeldTool?
+    @State private var art = Result { (script: try StageScript(), eggs: try EggRenderer()) }
+    @State private var rooms = RoomShop()
+    @State private var chime = Chime()
     @State private var dialog: Dialog?
     @State private var isLoggingOut = false
+    @State private var room = "nursery"
+    @State private var step: HomeControls.Step?
     @AppStorage("myName") private var name = "You"
     @AppStorage("myLight") private var motion = LightMotion.steady
-    @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.scenePhase) private var phase
+
+    private static func home() -> HomeModel {
+        #if DEBUG
+        if let rehearsal = HomeModel.rehearsal() { return rehearsal }
+        #endif
+        return HomeModel()
+    }
+    /// A rehearsal never touches the real home.
+    private var isRehearsal: Bool { UserDefaults.standard.string(forKey: "Rehearsal") != nil }
 
     var body: some View {
         switch art {
-        case .success(let art): house(art.pictures, art.miso, art.eggs)
+        case .success(let art): house(art.script, art.eggs)
         case .failure(let error): Text("The house could not be opened. \(String(describing: error))").padding()
         }
     }
 
-    private func house(_ pictures: Pictures, _ miso: [String: Figure], _ eggs: EggRenderer) -> some View {
+    private func house(_ script: StageScript, _ eggs: EggRenderer) -> some View {
+        ZStack {
+            scenery(script, eggs)
+            if model.arrival == nil, dialog == nil {
+                HomeControls(facts: model.facts, growth: model.growth, room: room, step: step, partnerHere: model.partnerHere, hasNote: model.hasNote, face: script.sprites["face:\(model.facts.kind):\(model.facts.age):\(model.facts.asleep ? "asleep" : (model.facts.needs.min() ?? 1) < 0.3 ? "low" : "happy")"]?.image, motion: motion, act: { script.activate($0) }, open: { dialog = $0 })
+                    .transition(.opacity)
+            }
+            if dialog == .stats { StatsView(name: model.name, report: model.report(), close: close).transition(.scale(scale: 0.94).combined(with: .opacity)) }
+        }
+        .animation(.spring(duration: 0.35), value: dialog)
+    }
+
+    private func scenery(_ script: StageScript, _ eggs: EggRenderer) -> some View {
         GeometryReader { proxy in
             let stage = Stage(filling: proxy.size)
             ZStack {
                 if let arrival = model.arrival {
-                    ArrivalView(arrival: arrival, model: model, shared: shared, pictures: pictures, eggs: eggs, stage: stage)
+                    ArrivalView(arrival: arrival, model: model, shared: shared, rooms: rooms, eggs: eggs, stage: stage)
                         .id(ObjectIdentifier(model))
                         .transition(.opacity)
                         .zIndex(1)
                 } else {
-                    world(pictures, miso, on: stage)
+                    StageView(script: script, rooms: rooms, night: model.facts.night)
                         .blur(radius: dialog == nil ? 0 : 5, opaque: true)
                         .colorMultiply(Color(white: dialog == nil ? 1 : 0.62))
-                        .scaleEffect(dialog == nil ? 1 : 1.045, anchor: UnitPoint(x: 0.5, y: 0.6))
-                    widgets(pictures, miso, on: stage)
-                        .opacity(dialog == nil ? 1 : 0)
-                        .allowsHitTesting(dialog == nil)
-                        .accessibilityHidden(dialog != nil)
-                    heldTool(pictures, on: stage)
                     dialogs(on: stage)
                 }
-                if shared.isSignedIn, dialog == nil { logOutButton(on: stage).zIndex(2) }
+                if shared.isSignedIn, model.arrival != nil || dialog == .light { logOutButton(on: stage).zIndex(2) }
             }
             .animation(.easeInOut(duration: 0.9), value: model.arrival == nil)
-            .animation(still ? nil : .timingCurve(0.25, 0.9, 0.3, 1, duration: 0.48), value: dialog)
-            .coordinateSpace(.named(Self.space))
+            .animation(.easeOut(duration: 0.3), value: dialog)
         }
         .ignoresSafeArea()
-        .background(Color(hex: "#26323C"))
+        .background(Color(hex: "#241A48"))
         .persistentSystemOverlays(.hidden)
-        .sensoryFeedback(.impact(weight: .light), trigger: model.strokes)
         .sensoryFeedback(.impact(weight: .medium), trigger: model.knocks)
+        .onAppear {
+            connect(script)
+            #if DEBUG
+            rehearse(script)
+            #endif
+        }
+        .onChange(of: model.facts, initial: true) { script.tell(model.facts.text) }
+        .onChange(of: model.isNameless, initial: true) { if model.isNameless { askForName() } }
+        // One answer is enough for both of you. An old answer left open here would replace the new name.
+        .onChange(of: model.partnersNaming) { if dialog == .name { dialog = nil } }
         .onChange(of: phase) { old, new in
             if new == .background {
                 model.leave()
@@ -71,15 +90,20 @@ struct HomeView: View {
             }
         }
         .task {
+            guard !isRehearsal else { return }
             shared.start { news in
                 switch news {
                 case .opened(let home): model.open(home: home)
                 case .together: model.share()
-                case .care(let events, let live): model.receive(events, live: live)
-                case .notes(let notes, let live): model.receive(notes, live: live)
-                case .here(let isHere): model.partner(isHere: isHere)
-                case .touch(let point): model.partner(touches: point)
+                case .care(let events, _): model.receive(events)
+                case .notes(let notes, _): model.receive(notes)
+                case .here(let isHere):
+                    model.partner(isHere: isHere)
+                    if !isHere { script.finger(.partner, at: .zero, isDown: false) }
+                case .touch(let point):
+                    model.partner(touches: point)
                 case .choice(let choice): model.receive(choice)
+                case .scene(let room, let act): script.follow(room: room, act: act)
                 }
             }
             shared.arrive()
@@ -91,196 +115,139 @@ struct HomeView: View {
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
-                model.followClock()
+                model.refresh()
+            }
+        }
+        // Your partner's finger glides on the stage as it does on the egg.
+        .task(id: model.partnerLight.finger == nil) {
+            guard model.arrival == nil, model.partnerLight.finger != nil else { return script.finger(.partner, at: model.partnerLight.place(at: .now), isDown: false) }
+            while !Task.isCancelled {
+                script.finger(.partner, at: model.partnerLight.place(at: .now), isDown: true)
+                try? await Task.sleep(for: .seconds(1.0 / 60))
             }
         }
     }
 
-    /// For testing.
+    // MARK: The stage tells what happens
+
+    private func connect(_ script: StageScript) {
+        script.hasRoom = { [rooms] in rooms.has($0) }
+        _ = rooms.has("nursery")
+        script.heard = { what, detail in
+            switch what {
+            case "did": return "[" + model.did(detail).map { "[\"\($0.skill)\",\($0.by)]" }.joined(separator: ",") + "]"
+            case "wake": model.wake()
+            // Told while a picture is being drawn, when nothing on screen may change yet.
+            case "at": Task { room = detail }
+            case "step":
+                let parts = detail.split(separator: "/", maxSplits: 2).map(String.init)
+                let next = parts.count == 3 ? HomeControls.Step(index: Int(parts[0]) ?? 0, count: Int(parts[1]) ?? 1, words: parts[2]) : nil
+                Task { step = next }
+            case "say": AccessibilityNotification.Announcement(detail).post()
+            case "note": chime.play(Int(detail) ?? 0)
+            case "open": Task { open(detail) }
+            case "finger":
+                let point = detail.split(separator: ",").compactMap { Double($0) }
+                shared.touch(point.count == 2 ? CGPoint(x: point[0], y: point[1]) : nil)
+            case "room":
+                shared.show(room: detail, act: "")
+            case "act":
+                shared.show(room: room, act: detail)
+            default: break
+            }
+            return "[]"
+        }
+    }
+
+    private func open(_ what: String) {
+        switch what {
+        case "light": dialog = .light
+        case "stats": dialog = .stats
+        case "note": dialog = .note
+        case "name": askForName()
+        default: break
+        }
+    }
+
+    private func askForName() { dialog = .name }
+
+    // MARK: In front
+
+    @ViewBuilder private func dialogs(on stage: Stage) -> some View {
+        if let dialog {
+            Color.clear.contentShape(.rect).onTapGesture { close() }
+                .accessibilityLabel("Close").accessibilityAddTraits(.isButton)
+            if dialog == .name || dialog == .light {
+                Color.clear.glassEffect(.regular.tint(Color(hex: "#150D30").opacity(0.7)), in: .rect(cornerRadius: 30 * stage.scale))
+                    .placed(x: 212, y: dialog == .name ? 84 : 78, width: 420, height: dialog == .name ? 218 : 292, on: stage)
+                    .environment(\.colorScheme, .dark)
+            }
+            Group {
+                switch dialog {
+                case .light: LightEditor(name: $name, motion: $motion, stage: stage)
+                case .note:
+                    NoteLeaf(note: model.note, stage: stage) { words in
+                        close()
+                        model.reply(words)
+                    }
+                case .name:
+                    NameEditor(name: model.name, isNew: model.isNameless, stage: stage) {
+                        model.give(name: $0)
+                        close()
+                    }
+                case .stats: EmptyView()
+                }
+            }
+            .transition(.opacity)
+            .accessibilityAction(.escape) { close() }
+        }
+    }
+
+    private func close() {
+        // A child needs a name. Leaving it as it is means the one it came with.
+        if dialog == .name, model.isNameless { model.give(name: model.name) }
+        dialog = nil
+    }
+
+    // MARK: Logging out, for testing
+
     private func logOutButton(on stage: Stage) -> some View {
         Button { isLoggingOut = true } label: {
-            word("Log out", on: stage)
-                .padding(.horizontal, 8 * stage.scale)
+            Text("Log out").font(stage.pixels(13)).foregroundStyle(Color.words).wordShade()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        // Care that is still going on would be saved after the memory was cleared.
-        .disabled(model.caring.current != nil)
-        .placed(x: 54, y: model.arrival == nil ? 144 : 334, width: 80, height: 44, on: stage)
+        .placed(x: 62, y: 334, width: 80, height: 44, on: stage)
         .alert("Log out?", isPresented: $isLoggingOut) {
             Button("Log out", role: .destructive, action: logOut)
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(model.undelivered.isEmpty && model.undeliveredNotes.isEmpty
-                ? "Miso stays with your partner. Sign in again to come back."
+                ? "\(model.name) stays with your partner. Sign in again to come back."
                 : "Something you did has not reached your partner yet. It will be lost.")
         }
     }
 
-    /// Miso's memory belongs to the account, so the phone starts over without it.
+    /// The memory belongs to the account, so the phone starts over without it.
     private func logOut() {
         guard shared.logOut() else { return }
-        PetStore.onPhone.save(Pet())
+        dialog = nil
+        ChildStore.onPhone.save(Child())
         model = HomeModel()
     }
 
-    // MARK: The centre
-
-    private func world(_ pictures: Pictures, _ miso: [String: Figure], on stage: Stage) -> some View {
-        TimelineView(.animation) { timeline in
-            let scene = GardenScene(pictures: pictures, miso: miso, model: model, date: timeline.date, finger: finger, touching: touching, still: still)
-            Canvas(opaque: true) { context, _ in
-                context.translateBy(x: stage.origin.x, y: stage.origin.y)
-                context.scaleBy(x: stage.scale, y: stage.scale)
-                scene.draw(in: context)
+    #if DEBUG
+    /// Goes somewhere and does things without fingers: `-go tub -next 2`.
+    private func rehearse(_ script: StageScript) {
+        guard isRehearsal else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            for id in UserDefaults.standard.string(forKey: "go")?.split(separator: ",") ?? [] {
+                if id.hasPrefix("open:") { open(String(id.dropFirst(5))) } else { script.activate(String(id)) }
+                try? await Task.sleep(for: .seconds(2.5))
             }
         }
-        .contentShape(.rect)
-        .gesture(stroking(on: stage))
-        .accessibilityElement()
-        .accessibilityLabel(model.life.current.isEgg ? "Egg" : "Miso")
-        .accessibilityValue(model.moodWord)
-        .accessibilityHint(model.life.current.isEgg ? "" : "Strokes Miso")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.stroke() }
     }
-
-    private func stroking(on stage: Stage) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { touch in
-                finger = stage.toDesign(touch.location)
-                shared.touch(finger)
-                touching.set(true, at: .now)
-                guard HomeModel.misoArea.contains(stage.toDesign(touch.startLocation)) else { return }
-                if let lastTouch { strokeLength += hypot(finger.x - lastTouch.x, finger.y - lastTouch.y) }
-                lastTouch = finger
-                if strokeLength > 130 {
-                    strokeLength = -260
-                    model.stroke()
-                }
-            }
-            .onEnded { _ in
-                if lastTouch != nil, abs(strokeLength) <= 10 { model.touch() }
-                lastTouch = nil
-                strokeLength = 0
-                touching.set(false, at: .now)
-                shared.touch(nil)
-            }
-    }
-
-    // MARK: The edges
-
-    private func widgets(_ pictures: Pictures, _ miso: [String: Figure], on stage: Stage) -> some View {
-        let s = stage.scale
-        return ZStack {
-            Button { dialog = .light } label: {
-                HStack(spacing: 8 * s) {
-                    PersonLight(color: .coral, size: 11 * s, motion: motion)
-                    word(name.isEmpty ? "You" : name, on: stage)
-                }
-                .padding(.horizontal, 8 * s)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .accessibilityLabel("\(name). Change your light and name.")
-            .placed(x: 54, y: 12, width: 160, height: 44, on: stage)
-
-            Button { model.toggleTraces() } label: {
-                HStack(spacing: 8 * s) {
-                    word(model.partnerHere ? "Here now" : "Away", color: model.tracesShown ? .aqua : .words, on: stage)
-                    PersonLight(color: .aqua, size: 11 * s).opacity(model.partnerHere ? 1 : 0.35)
-                }
-                .padding(.horizontal, 8 * s)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                .contentShape(.rect)
-            }
-            .accessibilityLabel("Your partner is \(model.partnerHere ? "here" : "away"). Show what they left today.")
-            .accessibilityAddTraits(model.tracesShown ? .isSelected : [])
-            .placed(x: 690, y: 6, width: 100, height: 44, on: stage)
-
-            Button { dialog = .note } label: {
-                HStack(spacing: 5 * s) {
-                    word(model.noteWaiting.current ? "Left a note" : "Write a note", on: stage)
-                    pictures[.note].resizable().frame(width: 22.4 * s, height: 16.3 * s).rotationEffect(.degrees(5))
-                }
-                .padding(.trailing, 4 * s)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                .contentShape(.rect)
-            }
-            .accessibilityLabel(model.noteWaiting.current ? "Open the note from your partner" : "Write your partner a note")
-            .placed(x: 680, y: 50, width: 110, height: 32, on: stage)
-
-            DayScroll(model: model, stage: stage)
-            MoodSlot(model: model, miso: miso, pictures: pictures, stage: stage, still: still)
-            CareHanging(model: model, pictures: pictures, stage: stage, held: $held)
-            PlaceDoors(model: model, pictures: pictures, stage: stage)
-            if model.tracesShown { traces(on: stage).transition(.opacity) }
-
-            MoodText(words: model.caption, mood: model.mood.current, size: stage.letterSize(18.5), purring: touching.current && model.mood.current == .happy)
-                .foregroundStyle(Color.words)
-                .wordShade()
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .placed(x: 226, y: 306, width: 392, height: 66, on: stage)
-                .allowsHitTesting(false)
-                .onChange(of: model.caption) { AccessibilityNotification.Announcement(model.caption.unmarked).post() }
-        }
-        .buttonStyle(.plain)
-        .animation(.easeOut(duration: 0.38), value: model.tracesShown)
-    }
-
-    private func word(_ words: String, color: Color = .words, on stage: Stage) -> some View {
-        Text(words).font(stage.font(13)).foregroundStyle(color).wordShade().fixedSize()
-    }
-
-    private func traces(on stage: Stage) -> some View {
-        ForEach(model.traces, id: \.words) { trace in
-            VStack(spacing: 4 * stage.scale) {
-                Ellipse().stroke(Color.aqua, lineWidth: 1).frame(width: 22 * stage.scale, height: 7 * stage.scale).shadow(color: .aqua.opacity(0.7), radius: 6)
-                Text(trace.words).font(stage.font(12.5)).foregroundStyle(Color(hex: "#E9FCFF")).wordShade().fixedSize()
-            }
-            .placed(x: trace.x - 100, y: trace.y, width: 200, height: 30, on: stage)
-        }
-        .allowsHitTesting(false)
-    }
-
-    // MARK: In front
-
-    @ViewBuilder private func heldTool(_ pictures: Pictures, on stage: Stage) -> some View {
-        if let held, let size = CareHanging.sizes[held.care], let object = CareHanging.objects[held.care] {
-            let width = size.width * 0.55 * stage.scale, height = size.height * 0.55 * stage.scale
-            Group {
-                if held.care == .feed { FoodJar(pictures: pictures, left: model.foodLeft) } else { pictures[object].resizable() }
-            }
-            .frame(width: width, height: height)
-            .shadow(color: Color(hex: "#080C14").opacity(0.45), radius: 4, y: 8)
-            .scaleEffect(held.isNearMiso ? 1.15 : 1)
-            .rotationEffect(.degrees(held.isNearMiso ? -8 : 0))
-            .animation(.easeOut(duration: 0.2), value: held.isNearMiso)
-            // Held a little above the finger, so it stays in sight.
-            .position(stage.toScreen(CGPoint(x: held.point.x, y: held.point.y - size.height * 0.2)))
-            .allowsHitTesting(false)
-        }
-    }
-
-    @ViewBuilder private func dialogs(on stage: Stage) -> some View {
-        if dialog != nil {
-            Color.clear.contentShape(.rect).onTapGesture { dialog = nil }
-                .accessibilityLabel("Close").accessibilityAddTraits(.isButton)
-        }
-        if dialog == .light {
-            LightEditor(name: $name, motion: $motion, stage: stage)
-                .transition(.opacity)
-                .accessibilityAction(.escape) { dialog = nil }
-        }
-        if dialog == .note {
-            NoteLeaf(note: model.note, stage: stage) { words in
-                dialog = nil
-                model.reply(words)
-            }
-            .transition(.scale(scale: 0.08).combined(with: .offset(x: 313 * stage.scale, y: -129 * stage.scale)).combined(with: .opacity))
-            .accessibilityAction(.escape) { dialog = nil }
-        }
-    }
+    #endif
 }

@@ -63,7 +63,7 @@ final class EggRenderer: NSObject, MTKViewDelegate {
     private let corners: any MTLBuffer
     private let paints: [any MTLTexture], reliefs: [any MTLTexture]
     private let cracks: any MTLTexture, room: any MTLTexture
-    private let back: any MTLTexture, front: any MTLTexture, wide: any MTLTexture, happy: any MTLTexture, shade: any MTLTexture, glow: any MTLTexture
+    private let back: any MTLTexture, front: any MTLTexture, peeks: [(wide: any MTLTexture, happy: any MTLTexture)], shade: any MTLTexture, glow: any MTLTexture
 
     private var before: Date?
     /// Where the row of eggs stands on its way to `show.index`.
@@ -156,8 +156,7 @@ final class EggRenderer: NSObject, MTKViewDelegate {
         cracks = try image("cracks", "png", mips: false)
         back = try image("nest-back", clear: true)
         front = try image("nest-front", clear: true)
-        wide = try image("peek-wide", clear: true)
-        happy = try image("peek-happy", clear: true)
+        peeks = try shapes.names.indices.map { (try image("peek-\($0)-wide", clear: true), try image("peek-\($0)-happy", clear: true)) }
         shade = try soft([(0, [0.063, 0.043, 0.11, 0.75]), (0.45, [0.063, 0.043, 0.11, 0.32]), (1, [0.063, 0.043, 0.11, 0])])
         glow = try soft([(0, [1, 0.886, 0.667, 1]), (0.45, [1, 0.667, 0.314, 0.35]), (1, [1, 0.667, 0.314, 0])])
 
@@ -323,7 +322,8 @@ final class EggRenderer: NSObject, MTKViewDelegate {
         if shell != nil, since >= 0 {
             let burst = 1 - pow(1 - min(1, since * 5), 3), rise = rise(since)
             draw(glow, 437, 235, 520 * (0.6 + 0.4 * burst), 420 * (0.6 + 0.4 * burst), opacity: exp(-since * 2.4) * 0.8 + 0.1)
-            draw(since > 1.15 ? happy : wide, 437, 209.6 + rise.y - rise.breath, 248, 235.6)
+            let peek = peeks[shapes.wrap(show.index)]
+            draw(since > 1.15 ? peek.happy : peek.wide, 437, 209.6 + rise.y - rise.breath, 248, 235.6)
         }
         draw(front, 437, 296.6, 254.2, 156.24, z: 92, opacity: basket)
         for bit in shell?.break.bits ?? [] where bit.isLoose {

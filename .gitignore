@@ -8,3 +8,5 @@ Config/Local.xcconfig
 # Your own Firebase project, see firebase/
 GoogleService-Info.plist
 *-debug.log
+# The pixel font, whose licence does not clearly allow passing it on
+Minecraft.ttf

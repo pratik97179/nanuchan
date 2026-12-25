@@ -1,14 +1,19 @@
 import CoreText
 import SwiftUI
 
-/// The brush lettering used for every word in the app.
+/// The two hands of the app: brush for what someone says or writes, pixels for boards, banners, meters and numbers.
 nonisolated enum Lettering {
-    static let name = "CaveatBrush-Regular"
+    static let name = "CaveatBrush-Regular", pixels = "Minecraft"
+    /// The pixel letters are bigger for their size than the brush ones, so they are set this much smaller.
+    static let pixelScale = 0.78
 
     /// Call once at launch, before any words are drawn.
     static func register(in bundle: Bundle = .main) {
-        guard let url = bundle.url(forResource: name, withExtension: "ttf") else { return assertionFailure("Missing font \(name)") }
-        CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        for name in [name, pixels] {
+            // The pixel font is not part of the repository. Without it those words use the system font.
+            guard let url = bundle.url(forResource: name, withExtension: "ttf") else { assert(name == pixels, "Missing font \(name)"); continue }
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
     }
 }
 
@@ -19,6 +24,9 @@ extension String {
     /// The line without its painted-word marks, for reading aloud.
     nonisolated var unmarked: String { replacing("*", with: "") }
 }
+
+/// How a line of text feels.
+nonisolated enum Mood: String, CaseIterable, Sendable { case calm, hungry, happy, curious, mischievous, sleeping }
 
 extension Mood {
     nonisolated var ink: Color {

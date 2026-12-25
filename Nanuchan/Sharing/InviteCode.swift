@@ -1,4 +1,4 @@
-/// What one person reads out and the other types in to share one Miso.
+/// What one person reads out and the other types in to share one child.
 nonisolated struct InviteCode: Equatable, Sendable {
     static let length = 8
     /// Without 0, O, 1, I and L, which are easily mixed up.

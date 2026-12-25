@@ -8,19 +8,22 @@ nonisolated struct SharedEvent: Codable, Equatable, Sendable {
     let at: Int
     /// Which egg was chosen.
     let egg: Int?
+    /// The name, the time zone or how it was done.
+    let detail: String?
 
     /// Only your own events are ever sent.
-    init(_ event: PetEvent, by account: String) {
+    init(_ event: ChildEvent, by account: String) {
         kind = event.kind.rawValue
         who = account
         at = Int((event.date.timeIntervalSince1970 * 1000).rounded())
         egg = event.egg
+        detail = event.detail
     }
 
     /// Nil for anything this version of the app does not understand.
-    func event(id: String, on account: String) -> PetEvent? {
-        guard let id = UUID(uuidString: id), let kind = PetEvent.Kind(rawValue: kind) else { return nil }
-        return PetEvent(id: id, kind: kind, who: who == account ? .you : .partner, date: Date(timeIntervalSince1970: Double(at) / 1000), egg: egg)
+    func event(id: String, on account: String) -> ChildEvent? {
+        guard let id = UUID(uuidString: id), let kind = ChildEvent.Kind(rawValue: kind) else { return nil }
+        return ChildEvent(id: id, kind: kind, who: who == account ? .you : .partner, date: Date(timeIntervalSince1970: Double(at) / 1000), egg: egg, detail: detail)
     }
 }
 

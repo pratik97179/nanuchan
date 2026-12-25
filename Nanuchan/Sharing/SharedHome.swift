@@ -6,7 +6,7 @@ import Observation
 import os
 import UIKit
 
-/// The connection to the history two people share. Without one, Miso lives on this phone alone.
+/// The connection to the history two people share. Without one, the child lives on this phone alone.
 @Observable
 final class SharedHome {
     enum Problem: Error {
@@ -15,7 +15,7 @@ final class SharedHome {
         /// The code is mistyped, used or older than a day.
         case wrongCode
         case ownCode
-        /// Two people already share this Miso.
+        /// Two people already share this home.
         case full
     }
 
@@ -25,9 +25,11 @@ final class SharedHome {
         /// Both of you belong to this home.
         case together
         /// Live means it happened after this phone opened the home.
-        case care([PetEvent], live: Bool), notes([Note], live: Bool)
+        case care([ChildEvent], live: Bool), notes([Note], live: Bool)
         case here(Bool), touch(CGPoint?)
         case choice(EggChoice)
+        /// Your partner went to a room or began something there.
+        case scene(room: String, act: String)
     }
 
     /// Whether the shared history has been read and is being followed.
@@ -74,7 +76,7 @@ final class SharedHome {
             try await root.child("users/\(account)/couple").setValue(couple)
             follow(account)
         }
-        try await root.child("couples/\(couple)/choosing/turn").setValue(["egg": egg, "who": account] as [String: Any])
+        try await root.child("couples/\(couple)/child/choosing/turn").setValue(["egg": egg, "who": account] as [String: Any])
         let code = InviteCode.random()
         try await root.child("invites/\(code.text)").setValue(["couple": couple, "created": ServerValue.timestamp()] as [String: Any])
         return code
@@ -155,10 +157,10 @@ final class SharedHome {
     /// What to tell the person, or nil if they simply changed their mind.
     static func words(for error: any Error) -> String? {
         switch error {
-        case Problem.unavailable: return "This version of the app cannot share Miso yet."
+        case Problem.unavailable: return "This version of the app cannot share a child yet."
         case Problem.wrongCode: return "That code does not work. Codes last one day."
         case Problem.ownCode: return "That is your own code. Your partner types it in."
-        case Problem.full: return "Two people already share that Miso."
+        case Problem.full: return "Two people already share that home."
         case let error as GIDSignInError where error.code == .canceled: return nil
         default:
             log.error("Could not pair: \(error)")
@@ -191,7 +193,7 @@ final class SharedHome {
 
     private func close(_ couple: String) {
         let home = Database.database().reference().child("couples/\(couple)")
-        for name in ["events", "notes", "here", "touch", "members", "choosing"] { home.child(name).removeAllObservers() }
+        for name in ["child/events", "notes", "here", "touch", "members", "child/choosing", "child/scene"] { home.child(name).removeAllObservers() }
         Database.database().reference(withPath: ".info/connected").removeAllObservers()
         sending = []
         isOpen = false
@@ -203,7 +205,7 @@ final class SharedHome {
             func all<Item>(_ name: String, _ read: (DataSnapshot) -> Item?) -> [Item] {
                 snapshot.childSnapshot(forPath: name).children.compactMap { ($0 as? DataSnapshot).flatMap(read) }
             }
-            let events = all("events") { Self.event($0, on: account) }, notes = all("notes") { Self.note($0, on: account) }
+            let events = all("child/events") { Self.event($0, on: account) }, notes = all("notes") { Self.note($0, on: account) }
             MainActor.assumeIsolated {
                 guard let self, self.couple == couple else { return }
                 self.tell(.opened(couple))
@@ -217,7 +219,7 @@ final class SharedHome {
 
     private func followPartner(in home: DatabaseReference, as account: String) {
         // Your own events also show up here before the database has accepted them, so only your partner's count.
-        home.child("events").observe(.childAdded) { [weak self] snapshot in
+        home.child("child/events").observe(.childAdded) { [weak self] snapshot in
             guard let event = Self.event(snapshot, on: account), event.who == .partner else { return }
             MainActor.assumeIsolated { self?.tell(.care([event], live: true)) }
         }
@@ -229,9 +231,13 @@ final class SharedHome {
             let count = snapshot.childrenCount
             MainActor.assumeIsolated { if count == 2 { self?.tell(.together) } }
         }
-        home.child("choosing").observe(.value) { [weak self] snapshot in
+        home.child("child/choosing").observe(.value) { [weak self] snapshot in
             let choice = Self.choice(snapshot, on: account)
             MainActor.assumeIsolated { self?.tell(.choice(choice)) }
+        }
+        home.child("child/scene").observe(.value) { [weak self] snapshot in
+            guard let scene = snapshot.value as? [String: String], let who = scene["who"], who != account, let room = scene["room"] else { return }
+            MainActor.assumeIsolated { if self?.isPartnerHere == true { self?.tell(.scene(room: room, act: scene["act"] ?? "")) } }
         }
         home.child("here").observe(.value) { [weak self] snapshot in
             let here = snapshot.children.contains { ($0 as? DataSnapshot)?.key != account }
@@ -260,12 +266,12 @@ final class SharedHome {
     func turn(to egg: Int) {
         guard let couple, let account = Auth.auth().currentUser?.uid else { return }
         like(nil)
-        Database.database().reference().child("couples/\(couple)/choosing/turn").setValue(["egg": egg, "who": account] as [String: Any])
+        Database.database().reference().child("couples/\(couple)/child/choosing/turn").setValue(["egg": egg, "who": account] as [String: Any])
     }
 
     func like(_ egg: Int?) {
         guard let couple, let account = Auth.auth().currentUser?.uid else { return }
-        Database.database().reference().child("couples/\(couple)/choosing/likes/\(account)").setValue(egg)
+        Database.database().reference().child("couples/\(couple)/child/choosing/likes/\(account)").setValue(egg)
     }
 
     nonisolated private static func choice(_ snapshot: DataSnapshot, on account: String) -> EggChoice {
@@ -280,7 +286,7 @@ final class SharedHome {
 
     // MARK: Being here
 
-    /// Shows your partner that you are looking at Miso.
+    /// Shows your partner that you are looking.
     func arrive() {
         isHere = true
         announce()
@@ -316,6 +322,12 @@ final class SharedHome {
     /// Seconds between two touches sent.
     private static let touchGap = 0.05
 
+    /// Which room you are in and what you are doing there, so your partner can join in.
+    func show(room: String, act: String) {
+        guard isOpen, let couple, let account = Auth.auth().currentUser?.uid else { return }
+        Database.database().reference().child("couples/\(couple)/child/scene").setValue(["room": room, "act": act, "who": account])
+    }
+
     private func announce() {
         guard isHere, let here = mine("here"), let touch = mine("touch") else { return }
         // The database clears these by itself when the connection breaks.
@@ -332,13 +344,14 @@ final class SharedHome {
     // MARK: Sending
 
     /// Sends your care and notes. Without signal they wait, and count as delivered only once the database has accepted them.
-    func send(_ events: [PetEvent], _ notes: [Note]) {
+    func send(_ events: [ChildEvent], _ notes: [Note]) {
         guard let account = Auth.auth().currentUser?.uid else { return }
         for event in events {
             let shared = SharedEvent(event, by: account)
             var value: [String: Any] = ["kind": shared.kind, "who": shared.who, "at": shared.at]
             value["egg"] = shared.egg
-            deliver(event.id, to: "events", value, accepted: .care([event], live: false))
+            value["detail"] = shared.detail
+            deliver(event.id, to: "child/events", value, accepted: .care([event], live: false))
         }
         for note in notes {
             let shared = SharedNote(note, by: account)
@@ -363,7 +376,7 @@ final class SharedHome {
         }
     }
 
-    nonisolated private static func event(_ snapshot: DataSnapshot, on account: String) -> PetEvent? {
+    nonisolated private static func event(_ snapshot: DataSnapshot, on account: String) -> ChildEvent? {
         (try? snapshot.data(as: SharedEvent.self))?.event(id: snapshot.key, on: account)
     }
 

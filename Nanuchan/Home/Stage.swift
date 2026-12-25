@@ -24,6 +24,8 @@ nonisolated struct Stage: Equatable {
     func letterSize(_ size: Double) -> Double { size * 1.25 * scale }
 
     func font(_ size: Double) -> Font { .custom(Lettering.name, fixedSize: letterSize(size)) }
+
+    func pixels(_ size: Double) -> Font { .custom(Lettering.pixels, fixedSize: letterSize(size) * Lettering.pixelScale) }
 }
 
 extension View {

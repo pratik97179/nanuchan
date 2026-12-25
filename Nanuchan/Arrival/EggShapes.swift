@@ -35,7 +35,7 @@ nonisolated struct EggShapes: Decodable, Sendable {
     let crumbs: [Crumb]
 
     static func load(from bundle: Bundle = .main) throws -> EggShapes {
-        guard let url = bundle.url(forResource: "eggs", withExtension: "json") else { throw Pictures.LoadError.missingFile("eggs") }
+        guard let url = bundle.url(forResource: "eggs", withExtension: "json") else { throw ChildStore.LoadError.missingFile("eggs") }
         return try JSONDecoder().decode(EggShapes.self, from: Data(contentsOf: url))
     }
 

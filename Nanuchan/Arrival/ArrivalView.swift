@@ -7,7 +7,7 @@ struct ArrivalView: View {
     let arrival: Arrival
     let model: HomeModel
     let shared: SharedHome
-    let pictures: Pictures
+    let rooms: RoomShop
     let eggs: EggRenderer
     let stage: Stage
 
@@ -32,12 +32,12 @@ struct ArrivalView: View {
     private var isInBasket: Bool { if case .egg = arrival { true } else { false } }
     /// Nobody can be asked anything while the eggs are out of sight.
     private var showsEggs: Bool { arrival != .start || step == .welcome }
-    private var light: Daylight { model.day.daylight(at: 1) }
+    private var light: Daylight { LastDay(now: .now).daylight(at: 1) }
 
     var body: some View {
         let s = stage.scale
         ZStack {
-            ArrivalRoom(pictures: pictures, light: light, stage: stage, near: isInBasket ? 1 : 0)
+            ArrivalRoom(rooms: rooms, light: light, stage: stage, near: isInBasket ? 1 : 0)
                 .animation(.easeInOut(duration: still ? 0.3 : 0.95).delay(0.5), value: isInBasket)
             Color.clear.contentShape(.rect).gesture(touching)
                 .accessibilityElement()
@@ -91,7 +91,7 @@ struct ArrivalView: View {
         } else {
             switch step {
             case .welcome:
-                title("Raise Miso together", y: 24)
+                title("Raise a child together", y: 24)
                 hint("It starts with an egg. Which one do you like?", y: 58)
                 arrows
                 row
@@ -128,7 +128,7 @@ struct ArrivalView: View {
                     .textSelection(.enabled)
                     .accessibilityLabel(code.text.map(String.init).joined(separator: " "))
                     .placed(x: 172, y: 166, width: 500, height: 60, on: stage)
-                ShareLink(item: "Raise Miso with me in Nanuchan. My code is \(code.spoken)") { FoldLabel(words: "Send it", mine: true, stage: stage) }
+                ShareLink(item: "Raise a child with me in Nanuchan. My code is \(code.spoken)") { FoldLabel(words: "Send it", mine: true, stage: stage) }
                     .buttonStyle(.plain)
                     .placed(x: 172, y: 236, width: 500, height: 48, on: stage)
                 hint("Waiting for them", y: 292)
@@ -345,7 +345,7 @@ struct ArrivalView: View {
 
 /// The garden house behind it all: far and blurred while you talk, near and clear around the basket.
 private struct ArrivalRoom: View, Animatable {
-    let pictures: Pictures
+    let rooms: RoomShop
     let light: Daylight
     let stage: Stage
     var near: Double
@@ -362,7 +362,11 @@ private struct ArrivalRoom: View, Animatable {
             context.scaleBy(x: stage.scale, y: stage.scale)
             context.translateBy(x: near * (437 - 422 * 1.75) * u, y: near * (340 - 330 * 1.75) * u)
             context.scaleBy(x: zoom, y: zoom)
-            pictures.draw(.garden, in: Stage.bounds, light: light, context: context)
+            if let day = rooms["nursery", "day"] { context.draw(day, in: Stage.bounds) }
+            if light.night > 0, let dark = rooms["nursery", "night"] {
+                context.opacity = light.night
+                context.draw(dark, in: Stage.bounds)
+            }
         }
         .blur(radius: 7 * stage.scale * (1 - near), opaque: true)
         .colorMultiply(Color(white: 0.52 + 0.48 * near))
