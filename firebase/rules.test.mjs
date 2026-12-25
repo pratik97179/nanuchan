@@ -212,6 +212,10 @@ test("the child's history takes only known things, from the person who did them"
   const path = () => `couples/${couple}/child/events/${randomUUID().toUpperCase()}`;
   await allowed(put("ann", path(), care("ann", { detail: "spoon" })));
   await allowed(put("ben", path(), care("ben", { kind: "outside", detail: "park" })));
+  await allowed(put("ann", path(), care("ann", { kind: "left", detail: "panda:30" })));
+  await allowed(put("ben", path(), care("ben", { kind: "called" })));
+  await allowed(put("ann", path(), care("ann", { kind: "told", detail: "spoon:paint" })));
+  await refused(put("eve", path(), care("eve", { kind: "called" })));
   await allowed(put("ben", path(), care("ben", { kind: "bathed" })));
   await allowed(put("ann", path(), care("ann", { kind: "chosen", egg: 3 })));
   await allowed(put("ann", path(), care("ann", { kind: "named", detail: "Mochi" })));
