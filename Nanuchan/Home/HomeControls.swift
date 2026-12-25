@@ -154,11 +154,11 @@ struct HomeControls: View {
             Button { open(.name) } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(facts.name).font(.pixel(18)).lineLimit(1)
-                    Text("Day \(facts.day)").font(.pixel(12)).foregroundStyle(.white.opacity(0.65))
+                    Text(facts.away.map(\.back) ?? "Day \(facts.day)").font(.pixel(12)).foregroundStyle(.white.opacity(0.65))
                 }
                 .frame(minWidth: 44, minHeight: 44, alignment: .leading)
             }
-            .accessibilityLabel("Change the name")
+            .accessibilityLabel(facts.away.map { "\(facts.name) is \($0.words), \($0.back). Change the name" } ?? "Change the name")
             HStack(spacing: 9) {
                 ForEach(Need.allCases, id: \.self) { need in
                     let value = facts.needs[need.rawValue]

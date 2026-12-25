@@ -8,10 +8,12 @@ nonisolated struct ChildEvent: Codable, Equatable, Sendable {
         /// Two people came together, agreed on an egg, opened it and gave the child a name.
         case paired, chosen, hatched, named
         case fed, comforted, bathed, brushed, slept, played, walked, dressed, taught, created, outside
+        /// Went to see a friend, was called home with the bell, and told you what happened.
+        case left, called, told
 
         var isCare: Bool {
             switch self {
-            case .paired, .chosen, .hatched, .named: false
+            case .paired, .chosen, .hatched, .named, .left, .called: false
             default: true
             }
         }
@@ -23,7 +25,8 @@ nonisolated struct ChildEvent: Codable, Equatable, Sendable {
     let date: Date
     /// Which egg was chosen.
     let egg: Int?
-    /// The name, the time zone the child was born in, or how it was done: which game, which lesson, which drawing.
+    /// The name, the time zone the child was born in, which friend and for how many minutes,
+    /// or how it was done: which game, which lesson, which drawing, which story and what you advised.
     let detail: String?
 
     init(id: UUID = UUID(), kind: Kind, who: Person, date: Date, egg: Int? = nil, detail: String? = nil) {

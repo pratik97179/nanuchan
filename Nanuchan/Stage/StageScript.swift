@@ -19,7 +19,7 @@ final class StageScript {
 
     struct Spot: Decodable, Identifiable, Equatable { let id: String, words: String, x: Double, y: Double, w: Double, h: Double }
 
-    static let files = ["room", "craft", "house", "rig", "widgets", "kit", "poses", "people", "words", "outside", "places", "live", "acts", "things", "book"]
+    static let files = ["room", "craft", "house", "rig", "widgets", "kit", "poses", "people", "words", "outside", "places", "live", "acts", "things", "book", "stories"]
     private static let log = Logger(subsystem: "com.pratik97179.nanuchan", category: "stage")
 
     let sprites = SpriteShop()

@@ -74,15 +74,21 @@ final class HomeModel {
             }
             var title = "", lines: [Line] = [], drawings: [String] = []
         }
+        /// Where the child is while it is not at home.
+        struct Away: Encodable, Equatable, Sendable { let words: String, back: String, friend: String, hasCard: Bool, isCalled: Bool }
+        /// What it has to tell.
+        struct Story: Encodable, Equatable, Sendable { let story: String, friend: String, half: Bool, ending: String?, heard: Bool }
         var kind = Animal.cat.rawValue, name = "", age = "baby", day = 1
         var night = 0.0, asleep = false
         var needs = [0.8, 0.8, 0.8, 0.8, 0.8], levels = [0.0, 0, 0, 0, 0], here = [1, 0]
         var weather = "sun", wear: String?, lesson = "numbers", told = 0
         var drawings: [String] = [], book = Book()
+        /// Empty if it can visit a friend, otherwise why not.
+        var away: Away?, stay = "", tale: Story?
 
         var text: String { (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}" }
 
-        private enum Keys: String, CodingKey { case kind, name, age, day, night, asleep, needs, levels, here, weather, wear, lesson, told, drawings, book }
+        private enum Keys: String, CodingKey { case kind, name, age, day, night, asleep, needs, levels, here, weather, wear, lesson, told, drawings, book, away, stay, tale }
         func encode(to encoder: any Encoder) throws {
             var all = encoder.container(keyedBy: Keys.self)
             try all.encode(kind, forKey: .kind); try all.encode(name, forKey: .name); try all.encode(age, forKey: .age); try all.encode(day, forKey: .day)
@@ -91,6 +97,7 @@ final class HomeModel {
             // Said even when there is none, so yesterday's coat comes off.
             try all.encode(wear, forKey: .wear)
             try all.encode(lesson, forKey: .lesson); try all.encode(told, forKey: .told); try all.encode(drawings, forKey: .drawings); try all.encode(book, forKey: .book)
+            try all.encode(away, forKey: .away); try all.encode(stay, forKey: .stay); try all.encode(tale, forKey: .tale)
         }
     }
 
@@ -105,6 +112,13 @@ final class HomeModel {
         facts.needs = needs.map { ($0 * 100).rounded() / 100 }
         facts.levels = levels.map { ($0 * 10).rounded() / 10 }
         facts.here = [1, partnerHere ? 1 : 0]
+        if let outing = child.outing(at: now) {
+            let time = outing.planned.formatted(Date.FormatStyle(timeZone: calendar.timeZone).hour().minute()), share = now.timeIntervalSince(outing.start) / outing.planned.timeIntervalSince(outing.start)
+            facts.away = Facts.Away(words: "at \(outing.friend.name)'s", back: outing.called == nil ? "back \(time)" : "on the way", friend: outing.friend.rawValue, hasCard: share > 0.3, isCalled: outing.called != nil)
+            facts.asleep = false
+        }
+        facts.stay = (facts.asleep ? .asleep : child.reasonToStay(at: now))?.rawValue ?? ""
+        facts.tale = child.tale(at: now).map { Facts.Story(story: $0.story, friend: $0.friend.rawValue, half: $0.isHalf, ending: $0.ending, heard: child.heard == $0.outing) }
         facts.weather = child.weather(at: now)
         facts.wear = child.outfit(at: now)
         facts.lesson = child.nextLesson(at: now)
@@ -169,6 +183,28 @@ final class HomeModel {
         return child.last(.slept).map { slept in now.timeIntervalSince(slept.date) < 1200 && slept.date > awakeUntil } ?? false
     }
 
+    private var minutesAway: Int {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "Rehearsal") != nil { return 2 }
+        #endif
+        return .random(in: 4...8) * 5
+    }
+
+    /// The bell by the door. The child sets off at once.
+    func callHome() {
+        guard let outing = child.outing(at: now()), outing.called == nil else { return }
+        child.remember(.called, by: .you, at: now())
+        store.save(child)
+        refresh()
+    }
+
+    /// This phone has seen the story, so it is not offered here again.
+    func hearTale() {
+        child.heard = child.tale(at: now())?.outing
+        store.save(child)
+        refresh()
+    }
+
     static func words(for event: ChildEvent, name: String) -> String? {
         switch event.kind {
         case .paired: "You found each other."
@@ -186,6 +222,9 @@ final class HomeModel {
         case .taught: event.detail == "letters" ? "Put letters together." : event.detail == "nature" ? "Learned about animals." : "Counted apples."
         case .created: event.detail == "music" ? "Played a tune." : "Drew a \(event.detail ?? "picture")."
         case .outside: event.detail == "park" ? "Went to the park." : "Explored the garden."
+        case .left: "Went to see \(event.detail?.split(separator: ":").first.flatMap { Animal(rawValue: String($0)) }?.name ?? "a friend")."
+        case .called: "The bell rang. Home early."
+        case .told: "Told: \(Tale.title(event.detail?.split(separator: ":").first.map(String.init) ?? ""))."
         }
     }
 
@@ -194,10 +233,19 @@ final class HomeModel {
     /// Something was done on the stage. Answers with the skills that grew from it.
     func did(_ what: String) -> [(skill: String, by: Int)] {
         let parts = what.split(separator: ":", maxSplits: 1).map(String.init)
-        guard let kind = parts.first.flatMap(ChildEvent.Kind.init(rawValue:)), kind.isCare else { return [] }
+        guard let kind = parts.first.flatMap(ChildEvent.Kind.init(rawValue:)), kind.isCare || kind == .left else { return [] }
+        var detail = parts.count > 1 ? parts[1] : nil
+        switch kind {
+        case .left:
+            guard facts.away == nil, facts.stay.isEmpty, let friend = detail else { return [] }
+            detail = "\(friend):\(minutesAway)"
+        // The other phone may have said it already.
+        case .told: guard let tale = facts.tale, tale.ending == nil else { return [] }
+        default: break
+        }
         let before = child.skills(at: now())
         if kind == .slept { awakeUntil = .distantPast }
-        child.remember(kind, by: .you, at: now(), detail: parts.count > 1 ? parts[1] : nil)
+        child.remember(kind, by: .you, at: now(), detail: detail)
         store.save(child)
         knocks += 1
         let after = child.skills(at: now())

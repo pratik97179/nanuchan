@@ -173,6 +173,71 @@ struct ChildTests {
         #expect(model.partnersNaming == answer && model.undelivered.map(\.detail) == ["Nanu"])
     }
 
+    /// Old enough and cared for enough to visit friends. Noon is hour 0 of the tenth day.
+    private var raised: [ChildEvent] {
+        let care: [ChildEvent.Kind] = [.fed, .bathed, .played, .comforted]
+        return [event(.paired, -250), event(.chosen, -249, egg: 2), event(.hatched, -248, TimeZone.current.identifier), event(.named, -247, "Bao")]
+            + (0..<48).map { i in ChildEvent(kind: care[i % 4], who: i % 2 == 0 ? .you : .partner, date: start.addingTimeInterval(Double(i - 60) * 3600)) }
+    }
+
+    private func friendHome(_ more: [ChildEvent] = [], at hour: Double) -> HomeModel {
+        let model = home(raised + more, at: hour)
+        model.finishHatching()
+        return model
+    }
+
+    @Test func aVisitEmptiesTheHouseUntilTheChildIsBack() {
+        let model = friendHome(at: 1)
+        #expect(model.facts.age == "little" && model.facts.stay.isEmpty && model.facts.away == nil && model.facts.tale == nil)
+        _ = model.did("left:dog")
+        let sent = model.undelivered.last
+        #expect(sent?.kind == .left && model.facts.away?.words == "at Biscuit's" && model.facts.away?.isCalled == false)
+        // A second departure while the child is out changes nothing.
+        _ = model.did("left:cat")
+        #expect(model.undelivered.count { $0.kind == .left } == 1)
+        let left = event(.left, 1, "dog:30")
+        #expect(friendHome([left], at: 1.4).facts.away?.hasCard == true)
+        let back = friendHome([left], at: 1.6)
+        #expect(back.facts.away == nil && back.facts.stay == "just" && back.facts.tale?.story == "spoon" && back.facts.tale?.half == false)
+        #expect(friendHome([left], at: 2.6).facts.stay.isEmpty)
+    }
+
+    @Test func theEarlierOfTwoDeparturesCountsOnBothPhones() {
+        let first = event(.left, 1, "cat:20"), second = event(.left, 1.001, "dog:40")
+        for events in [[first, second], [second, first]] { #expect(friendHome(events, at: 1.1).facts.away?.friend == "cat") }
+        #expect(friendHome([first, second], at: 1.4).facts.away == nil)
+    }
+
+    @Test func theBellBringsTheChildHomeWithHalfAStory() {
+        let left = event(.left, 1, "dog:30")
+        let model = friendHome([left], at: 1.1)
+        model.callHome()
+        model.callHome()
+        #expect(model.undelivered.count { $0.kind == .called } == 1 && model.facts.away?.isCalled == true)
+        let called = event(.called, 1.1), home = friendHome([left, called], at: 1.15)
+        #expect(home.facts.away == nil && home.facts.tale?.half == true)
+        // Told halfway, so the whole story comes after the next visit.
+        let next = friendHome([left, called, event(.told, 1.2, "spoon:half"), event(.left, 3, "cat:20")], at: 3.5)
+        #expect(next.facts.tale?.story == "spoon" && next.facts.tale?.half == false && next.facts.tale?.ending == nil)
+    }
+
+    @Test func aStoryIsWrittenDownOnceAndHeardOnEachPhone() {
+        let left = event(.left, 1, "dog:20"), model = friendHome([left], at: 1.5)
+        #expect(!model.did("told:spoon:paint").isEmpty)
+        #expect(model.did("told:spoon:sorry").isEmpty && model.facts.tale?.ending == "paint" && model.facts.tale?.heard == false)
+        model.hearTale()
+        #expect(model.facts.tale?.heard == true)
+        // The other phone was away. It can still hear the story, with the advice that was given.
+        let other = friendHome([left, event(.told, 1.4, "spoon:paint")], at: 5)
+        #expect(other.facts.tale?.ending == "paint" && other.facts.tale?.heard == false)
+        #expect(friendHome([left, event(.told, 1.4, "spoon:paint"), event(.left, 3, "cat:20")], at: 3.5).facts.tale == nil)
+    }
+
+    @Test func smallChildrenAndEveningsStayAtHome() {
+        #expect(home([event(.paired, 0), event(.chosen, 0, egg: 3), event(.hatched, 1, TimeZone.current.identifier)]).facts.stay == "small")
+        #expect(friendHome(at: 8).facts.stay == "late")
+    }
+
     @Test func signingInAgainLeadsBackToTheHouse() {
         let model = home(shared: false)
         model.receive([event(.paired, 0), event(.chosen, 1, egg: 3), event(.hatched, 2, "UTC")])

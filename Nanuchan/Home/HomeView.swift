@@ -137,6 +137,8 @@ struct HomeView: View {
             switch what {
             case "did": return "[" + model.did(detail).map { "[\"\($0.skill)\",\($0.by)]" }.joined(separator: ",") + "]"
             case "wake": model.wake()
+            case "bell": model.callHome()
+            case "heard": model.hearTale()
             // Told while a picture is being drawn, when nothing on screen may change yet.
             case "at": Task { room = detail }
             case "step":

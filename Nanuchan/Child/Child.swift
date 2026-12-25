@@ -16,6 +16,8 @@ nonisolated struct Child: Codable, Equatable, Sendable {
     // What has been watched on this phone.
     private(set) var sawHatching = false
     var sawAge = 0
+    /// The visit whose story was heard on this phone.
+    var heard: UUID?
 
     // MARK: Remembering
 
@@ -131,7 +133,8 @@ nonisolated struct Child: Codable, Equatable, Sendable {
         case .taught: [.fun: 0.15, .close: 0.12, .energy: -0.04]
         case .created: [.fun: 0.35, .close: 0.1]
         case .outside: [.fun: 0.45, .close: 0.15, .energy: -0.1, .clean: -0.18]
-        case .paired, .chosen, .hatched, .named: [:]
+        case .told: [.fun: 0.3, .close: 0.35]
+        case .paired, .chosen, .hatched, .named, .left, .called: [:]
         }
     }
 
@@ -181,6 +184,9 @@ nonisolated struct Child: Codable, Equatable, Sendable {
         case (.created, "music"): [.music: 2, .language: 0.6]
         case (.created, _): [.drawing: 2, .pretendPlay: 1]
         case (.outside, _): [.nature: 1.5, .running: 1.2, .courage: 1]
+        case (.told, let how) where how.hasSuffix(":half"): [.trust: 1, .language: 1]
+        case (.told, let how) where how.hasSuffix(":paint"): [.courage: 3, .drawing: 1]
+        case (.told, _): [.kindness: 2, .courage: 2]
         default: [:]
         }
     }
