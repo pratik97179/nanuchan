@@ -206,3 +206,40 @@ test("only a chosen egg names an egg", async () => {
   await refused(put("ann", eventPath(), care("ann", { egg: 2 })));
   for (const egg of [-1, 2.5, "2"]) await refused(put("ann", eventPath(), care("ann", { kind: "chosen", egg })));
 });
+
+test("the child's history takes only known things, from the person who did them", async () => {
+  await pair();
+  const path = () => `couples/${couple}/child/events/${randomUUID().toUpperCase()}`;
+  await allowed(put("ann", path(), care("ann", { detail: "spoon" })));
+  await allowed(put("ben", path(), care("ben", { kind: "outside", detail: "park" })));
+  await allowed(put("ben", path(), care("ben", { kind: "bathed" })));
+  await allowed(put("ann", path(), care("ann", { kind: "chosen", egg: 3 })));
+  await allowed(put("ann", path(), care("ann", { kind: "named", detail: "Mochi" })));
+  await refused(put("ann", path(), care("ann", { kind: "named" })));
+  await refused(put("ann", path(), care("ann", { kind: "chosen" })));
+  await refused(put("ann", path(), care("ann", { egg: 3 })));
+  await refused(put("ann", path(), care("ann", { kind: "stroked" })));
+  await refused(put("ann", path(), care("ann", { detail: "x".repeat(61) })));
+  await refused(put("ann", path(), care("ben")));
+  await refused(put("eve", path(), care("eve")));
+  const once = path();
+  await allowed(put("ann", once, care("ann")));
+  await refused(put("ann", once, care("ann")));
+  await refused(remove("ann", once));
+});
+
+test("both people choose the child's egg and show where they are", async () => {
+  await pair();
+  const child = `couples/${couple}/child`;
+  await allowed(put("ann", `${child}/choosing/turn`, { egg: 2, who: "ann" }));
+  await allowed(put("ben", `${child}/choosing/likes/ben`, 2));
+  await refused(put("ben", `${child}/choosing/likes/ann`, 2));
+  await allowed(put("ann", `${child}/scene`, { room: "kitchen", act: "spoon", who: "ann" }));
+  await allowed(put("ben", `${child}/scene`, { room: "study", act: "lesson:letters", who: "ben" }));
+  await allowed(put("ben", `${child}/scene`, { room: "hall", act: "", who: "ben" }));
+  await refused(put("ben", `${child}/scene`, { room: "hall", act: "", who: "ann" }));
+  await refused(put("ben", `${child}/scene`, { room: "Hall 1", act: "", who: "ben" }));
+  await refused(put("eve", `${child}/scene`, { room: "hall", act: "", who: "eve" }));
+  assert.equal((await get("ben", `${child}/scene`)).value.room, "hall");
+  await refused(get("eve", child));
+});
